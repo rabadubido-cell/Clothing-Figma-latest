@@ -1,0 +1,22 @@
+- generic [active] [ref=f15e1]:
+  - main [ref=f15e3]:
+    - generic [ref=f15e4]:
+      - link "THREADLINE" [ref=f15e5] [cursor=pointer]:
+        - /url: /
+      - button "Switch to dark theme" [ref=f15e6] [cursor=pointer]:
+        - generic [ref=f15e9]: Dark
+    - generic [ref=f15e10]:
+      - heading "Your Threadline account" [level=1] [ref=f15e11]
+      - paragraph [ref=f15e12]: Sign in to check out and follow your orders.
+      - generic [ref=f15e13]:
+        - generic [ref=f15e14]:
+          - generic [ref=f15e15]: Email
+          - textbox "Email" [ref=f15e16]
+        - generic [ref=f15e17]:
+          - generic [ref=f15e18]: Password
+          - textbox "Password" [ref=f15e19]
+        - button "Sign in" [ref=f15e20] [cursor=pointer]
+        - button "New here? Create an account" [ref=f15e27] [cursor=pointer]
+  - generic [ref=f15e30]:
+    - generic [ref=f15e31]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f15e34]

@@ -1,0 +1,33 @@
+- generic [active] [ref=f26e1]:
+  - main [ref=f26e3]:
+    - generic [ref=f26e4]:
+      - generic [ref=f26e6]:
+        - generic [ref=f26e7]: T
+        - generic [ref=f26e8]: Threadline Operations
+      - generic [ref=f26e9]:
+        - paragraph [ref=f26e10]: One location. One stock truth.
+        - heading "Keep every size, color, and order moving." [level=1] [ref=f26e11]
+        - paragraph [ref=f26e12]: A focused workspace for sales, stock control, supplier orders, and receiving—built for a growing online clothing business.
+      - generic [ref=f26e13]:
+        - generic [ref=f26e14]: Auditable inventory
+        - generic [ref=f26e15]: Manager approvals
+        - generic [ref=f26e16]: Clear reorder logic
+    - generic [ref=f26e18]:
+      - paragraph [ref=f26e19]: Staff access
+      - heading "Welcome back" [level=2] [ref=f26e20]
+      - paragraph [ref=f26e21]: Sign in with the account created for your role.
+      - generic [ref=f26e22]:
+        - generic [ref=f26e23]:
+          - generic [ref=f26e24]: Work email
+          - textbox "Work email" [ref=f26e25]:
+            - /placeholder: you@company.com
+        - generic [ref=f26e26]:
+          - generic [ref=f26e27]:
+            - generic [ref=f26e28]: Password
+            - generic [ref=f26e29]: Contact an administrator to reset
+          - textbox "Password" [ref=f26e30]
+        - button "Sign in securely" [ref=f26e31] [cursor=pointer]
+      - paragraph [ref=f26e38]: Access is logged and limited by role. Suppliers do not sign in.
+  - generic [ref=f26e41]:
+    - generic [ref=f26e42]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f26e45]

@@ -1,0 +1,119 @@
+- generic [active] [ref=f4e1]:
+  - generic [ref=f4e3]:
+    - banner [ref=f4e4]:
+      - link "Threadline home" [ref=f4e5] [cursor=pointer]:
+        - /url: /
+        - text: THREADLINE
+      - navigation "Store navigation" [ref=f4e6]:
+        - link "Shop" [ref=f4e7] [cursor=pointer]:
+          - /url: /shop
+        - link "About" [ref=f4e8] [cursor=pointer]:
+          - /url: "#about"
+        - link "Account" [ref=f4e9] [cursor=pointer]:
+          - /url: /account
+      - link "Shopping bag, 0 items" [ref=f4e10] [cursor=pointer]:
+        - /url: /checkout
+        - text: Bag
+        - generic [ref=f4e14]: "0"
+    - main [ref=f4e15]:
+      - generic [ref=f4e16]:
+        - heading "Shop all styles" [level=1] [ref=f4e17]
+        - generic [ref=f4e18]:
+          - paragraph [ref=f4e19]: Choose a style, then find your colour and size.
+          - generic [ref=f4e20]: 12 styles
+      - generic [ref=f4e21]:
+        - complementary "Style run" [ref=f4e22]:
+          - paragraph [ref=f4e23]: STYLE RUN
+          - generic [ref=f4e24]:
+            - button "Footwear Leather Sneakers 01" [ref=f4e25] [cursor=pointer]:
+              - generic [ref=f4e31]:
+                - generic [ref=f4e32]: Footwear
+                - strong [ref=f4e33]: Leather Sneakers
+              - generic [ref=f4e34]: "01"
+            - button "Footwear Suede Loafers 02" [ref=f4e35] [cursor=pointer]:
+              - generic [ref=f4e37]:
+                - generic [ref=f4e38]: Footwear
+                - strong [ref=f4e39]: Suede Loafers
+              - generic [ref=f4e40]: "02"
+            - button "Tops Essential Cotton Tee 03" [ref=f4e41] [cursor=pointer]:
+              - generic [ref=f4e47]:
+                - generic [ref=f4e48]: Tops
+                - strong [ref=f4e49]: Essential Cotton Tee
+              - generic [ref=f4e50]: "03"
+            - button "Accessories Ribbed Beanie 04" [ref=f4e51] [cursor=pointer]:
+              - generic [ref=f4e57]:
+                - generic [ref=f4e58]: Accessories
+                - strong [ref=f4e59]: Ribbed Beanie
+              - generic [ref=f4e60]: "04"
+            - button "Bottoms Wide-Leg Jeans 05" [ref=f4e61] [cursor=pointer]:
+              - generic [ref=f4e67]:
+                - generic [ref=f4e68]: Bottoms
+                - strong [ref=f4e69]: Wide-Leg Jeans
+              - generic [ref=f4e70]: "05"
+            - button "Dresses Satin Slip Dress 06" [ref=f4e71] [cursor=pointer]:
+              - generic [ref=f4e77]:
+                - generic [ref=f4e78]: Dresses
+                - strong [ref=f4e79]: Satin Slip Dress
+              - generic [ref=f4e80]: "06"
+            - button "Dresses Midi Wrap Dress 07" [ref=f4e81] [cursor=pointer]:
+              - generic [ref=f4e87]:
+                - generic [ref=f4e88]: Dresses
+                - strong [ref=f4e89]: Midi Wrap Dress
+              - generic [ref=f4e90]: "07"
+            - button "Tops Linen Button-Down 08" [ref=f4e91] [cursor=pointer]:
+              - generic [ref=f4e97]:
+                - generic [ref=f4e98]: Tops
+                - strong [ref=f4e99]: Linen Button-Down
+              - generic [ref=f4e100]: "08"
+            - button "Outerwear Oversized Blazer 09" [ref=f4e101] [cursor=pointer]:
+              - generic [ref=f4e107]:
+                - generic [ref=f4e108]: Outerwear
+                - strong [ref=f4e109]: Oversized Blazer
+              - generic [ref=f4e110]: "09"
+            - button "Outerwear Cropped Denim Jacket 10" [ref=f4e111] [cursor=pointer]:
+              - generic [ref=f4e117]:
+                - generic [ref=f4e118]: Outerwear
+                - strong [ref=f4e119]: Cropped Denim Jacket
+              - generic [ref=f4e120]: "10"
+            - button "Accessories Canvas Tote Bag 11" [ref=f4e121] [cursor=pointer]:
+              - generic [ref=f4e127]:
+                - generic [ref=f4e128]: Accessories
+                - strong [ref=f4e129]: Canvas Tote Bag
+              - generic [ref=f4e130]: "11"
+            - button "Bottoms Slim Chino Pants 12" [ref=f4e131] [cursor=pointer]:
+              - generic [ref=f4e137]:
+                - generic [ref=f4e138]: Bottoms
+                - strong [ref=f4e139]: Slim Chino Pants
+              - generic [ref=f4e140]: "12"
+        - region "Leather Sneakers product images" [ref=f4e141]:
+          - generic [ref=f4e142]:
+            - strong [ref=f4e147]: Product photo coming soon
+            - generic [ref=f4e148]: No photo added yet
+          - paragraph [ref=f4e149]: 01 / 12 · FOOTWEAR
+        - region "Purchase details" [ref=f4e150]:
+          - paragraph [ref=f4e151]: 01 — FOOTWEAR
+          - heading "Leather Sneakers" [level=2] [ref=f4e152]
+          - paragraph [ref=f4e153]: Low-top leather sneakers with a cushioned sole.
+          - paragraph [ref=f4e154]: ₱79.00
+          - generic [ref=f4e155]:
+            - generic [ref=f4e156]: SIZE SYSTEM
+            - combobox "SIZE SYSTEM" [ref=f4e157]:
+              - option "US"
+              - option "UK"
+              - option "EU"
+              - option "Unspecified legacy" [selected]
+          - group "SIZE" [ref=f4e158]:
+            - generic [ref=f4e160]:
+              - button "7" [pressed] [ref=f4e161] [cursor=pointer]
+              - button "8" [ref=f4e162] [cursor=pointer]
+              - button "9" [ref=f4e163] [cursor=pointer]
+          - group "COLOR" [ref=f4e164]:
+            - button "White" [pressed] [ref=f4e167] [cursor=pointer]
+          - button "Add to bag" [ref=f4e168] [cursor=pointer]
+          - paragraph [ref=f4e169]: 117 available in 7 · Unspecified legacy
+    - contentinfo [ref=f4e171]:
+      - generic [ref=f4e172]: THREADLINE
+      - generic [ref=f4e173]: Prices are shown in Philippine pesos.
+  - generic [ref=f4e176]:
+    - generic [ref=f4e177]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f4e180]

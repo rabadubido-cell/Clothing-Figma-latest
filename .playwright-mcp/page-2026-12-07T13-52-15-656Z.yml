@@ -1,0 +1,47 @@
+- generic [ref=e1]:
+  - generic [active]:
+    - generic [ref=e4]:
+      - generic [ref=e5]:
+        - navigation [ref=e7]:
+          - button [disabled] [ref=e8]:
+            - img "previous" [ref=e9]
+          - generic [ref=e11]:
+            - generic [ref=e12]: 1/
+            - generic [ref=e13]: "1"
+          - button [disabled] [ref=e14]:
+            - img "next" [ref=e15]
+        - generic [ref=e18]:
+          - generic "No Next.js version data was found." [ref=e21]: Next.js 16.5.0 (unknown)
+          - generic [ref=e22]: Turbopack
+      - dialog "Runtime PostgresError" [ref=e24]:
+        - generic [ref=e27]:
+          - generic [ref=e28]:
+            - generic [ref=e29]:
+              - generic [ref=e30]: Runtime PostgresError
+              - generic [ref=e31]: Server
+            - generic [ref=e32]:
+              - button "Copy Error Info" [ref=e33] [cursor=pointer]
+              - button "No related documentation found" [disabled] [ref=e36]
+              - button "Attach Node.js inspector" [ref=e39] [cursor=pointer]
+          - generic [ref=e48]: password authentication failed for user "postgres"
+    - generic [ref=e53]:
+      - generic [ref=e54]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+      - generic [ref=e56]:
+        - button "Open Next.js Dev Tools" [ref=e57]
+        - button "Open 1 issue" [ref=e62]:
+          - generic [ref=e63]:
+            - generic [aria-hidden] [ref=e64]: "0"
+            - generic [ref=e65]: "1"
+          - text: Issue
+        - status [ref=e66]:
+          - generic [ref=e69]:
+            - text: Compiling
+            - generic [ref=e70]:
+              - generic [ref=e71]: .
+              - generic [ref=e72]: .
+              - generic [ref=e73]: .
+  - generic [ref=e75]:
+    - heading "This page couldn’t load" [level=1] [ref=e78]
+    - paragraph [ref=e79]: A server error occurred. Reload to try again.
+    - button "Reload" [ref=e82] [cursor=pointer]
+  - paragraph [ref=e83]: ERROR 3373293542

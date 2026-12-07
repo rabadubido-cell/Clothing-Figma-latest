@@ -1,0 +1,41 @@
+- generic [ref=f13e1]:
+  - generic [active]:
+    - generic [ref=f13e4]:
+      - generic [ref=f13e5]:
+        - navigation [ref=f13e7]:
+          - button [disabled] [ref=f13e8]:
+            - img "previous" [ref=f13e9]
+          - generic [ref=f13e11]:
+            - generic [ref=f13e12]: 1/
+            - generic [ref=f13e13]: "1"
+          - button [disabled] [ref=f13e14]:
+            - img "next" [ref=f13e15]
+        - generic [ref=f13e18]:
+          - generic "No Next.js version data was found." [ref=f13e21]: Next.js 16.5.0 (unknown)
+          - generic [ref=f13e22]: Turbopack
+      - dialog "Runtime PostgresError" [ref=f13e24]:
+        - generic [ref=f13e27]:
+          - generic [ref=f13e28]:
+            - generic [ref=f13e29]:
+              - generic [ref=f13e30]: Runtime PostgresError
+              - generic [ref=f13e31]: Server
+            - generic [ref=f13e32]:
+              - button "Copy Error Info" [ref=f13e33] [cursor=pointer]
+              - button "No related documentation found" [disabled] [ref=f13e36]
+              - button "Attach Node.js inspector" [ref=f13e39] [cursor=pointer]
+          - generic [ref=f13e48]: password authentication failed for user "postgres"
+    - generic [ref=f13e53]:
+      - generic [ref=f13e54]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+      - generic [ref=f13e56]:
+        - button "Open Next.js Dev Tools" [ref=f13e57]
+        - button "Open 1 issue" [ref=f13e62]:
+          - generic [ref=f13e63]:
+            - generic [aria-hidden] [ref=f13e64]: "0"
+            - generic [ref=f13e65]: "1"
+          - text: Issue
+        - button "Collapse badge" [ref=f13e66]
+  - generic [ref=f13e70]:
+    - heading "This page couldn’t load" [level=1] [ref=f13e73]
+    - paragraph [ref=f13e74]: A server error occurred. Reload to try again.
+    - button "Reload" [ref=f13e77] [cursor=pointer]
+  - paragraph [ref=f13e78]: ERROR 3373293542

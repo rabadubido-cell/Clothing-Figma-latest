@@ -1,0 +1,50 @@
+{
+  "title": "Choose the homepage structure",
+  "question": "The roll assigned The Fit Ledger. Choose this layout or one of the two alternatives.",
+  "options": [
+    {
+      "id": "fit-ledger",
+      "kind": "assigned",
+      "label": "The Fit Ledger",
+      "kicker": "THE ROLL",
+      "lineage": "Threadline's existing size-run shopping flow",
+      "thesis": "Put one real style and its available size/color choices in reach, then let the visitor add it to the bag.",
+      "palette": ["#f5f4ef", "#f9f8f4", "#1b211e", "#206b62"],
+      "materials": ["warm paper", "graphite rules", "a restrained teal selection rail"],
+      "viewport": "Threadline navigation leads to one catalog style in a broad image stage, with price, real color/size options, availability, and Add to bag visible; category browsing follows below.",
+      "risk": "The first style may have no photo or purchasable variant, so its real empty state must remain useful.",
+      "html": ".impeccable/mocks/decision/fit-ledger.html"
+    },
+    {
+      "id": "category-index",
+      "kind": "dealt",
+      "label": "The Category Index",
+      "lineage": "Threadline's existing category and style catalog",
+      "thesis": "Make the store feel like a guided directory: choose an existing category, then move directly into its styles.",
+      "palette": ["#f5f4ef", "#f9f8f4", "#1b211e", "#206b62"],
+      "materials": ["warm paper", "full neutral borders", "quiet teal active state"],
+      "viewport": "A concise brand heading sits above actual category links and a real product preview; Shop all styles remains the clearest action.",
+      "risk": "The opening is more navigational than editorial and depends on useful category coverage.",
+      "html": ".impeccable/mocks/decision/category-index.html"
+    },
+    {
+      "id": "color-index",
+      "kind": "dealt",
+      "label": "The Color Index",
+      "lineage": "Threadline's existing variant colors and product photos",
+      "thesis": "Use real variant colors as the entry point, then show matching styles and their available sizes.",
+      "palette": ["#f5f4ef", "#f9f8f4", "#1b211e", "#206b62"],
+      "materials": ["warm paper", "catalog color chips", "a precise size rail"],
+      "viewport": "A color selector drawn from actual variants sits beside a matching product preview; the selected style exposes its available size and a working Add to bag action.",
+      "risk": "The first view can become a filter tool rather than a welcoming clothing-store landing page.",
+      "html": ".impeccable/mocks/decision/color-index.html"
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "buildPath": {
+    "value": "code"
+  },
+  "steer": true
+}

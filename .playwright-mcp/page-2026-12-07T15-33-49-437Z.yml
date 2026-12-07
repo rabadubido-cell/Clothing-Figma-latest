@@ -1,0 +1,201 @@
+- generic [ref=f7e1]:
+  - generic [ref=f7e3]:
+    - banner [ref=f7e4]:
+      - link "Threadline home" [ref=f7e5] [cursor=pointer]:
+        - /url: /
+        - text: THREADLINE
+      - navigation "Store navigation" [ref=f7e6]:
+        - link "Shop" [ref=f7e7] [cursor=pointer]:
+          - /url: /shop
+        - link "About" [ref=f7e8] [cursor=pointer]:
+          - /url: /shop#about
+        - link "Account" [ref=f7e9] [cursor=pointer]:
+          - /url: /account
+      - generic [ref=f7e10]:
+        - button "Switch to light theme" [pressed] [ref=f7e261] [cursor=pointer]:
+          - generic [ref=f7e14]: Light
+        - link "Shopping bag, 0 items" [ref=f7e15] [cursor=pointer]:
+          - /url: /checkout
+          - text: Bag
+          - generic [ref=f7e19]: "0"
+    - main [ref=f7e20]:
+      - generic [ref=f7e21]:
+        - heading "Shop all styles" [level=1] [ref=f7e22]
+        - generic [ref=f7e23]:
+          - paragraph [ref=f7e24]: Choose a style, then find its available color and size.
+          - generic [ref=f7e25]: 12 styles
+      - generic "Filter styles" [ref=f7e26]:
+        - generic [ref=f7e27]:
+          - generic [ref=f7e28]: Category
+          - combobox "Category" [ref=f7e29]:
+            - option "All categories" [selected]
+            - option "Accessories"
+            - option "Bottoms"
+            - option "Dresses"
+            - option "Footwear"
+            - option "Outerwear"
+            - option "Tops"
+        - generic [ref=f7e30]:
+          - generic [ref=f7e31]: Available color
+          - combobox "Available color" [ref=f7e32]:
+            - option "All colors" [selected]
+            - option "Beige"
+            - option "Black"
+            - option "Blue"
+            - option "Charcoal"
+            - option "Natural"
+            - option "Navy"
+            - option "Sage"
+            - option "Sand"
+            - option "Tan"
+            - option "White"
+      - generic [ref=f7e33]:
+        - complementary "Style run" [ref=f7e34]:
+          - heading "Styles" [level=2] [ref=f7e35]
+          - generic [ref=f7e36]:
+            - generic [ref=f7e37]:
+              - button "Footwear Leather Sneakers 01" [ref=f7e38] [cursor=pointer]:
+                - generic [ref=f7e44]:
+                  - generic [ref=f7e45]: Footwear
+                  - strong [ref=f7e46]: Leather Sneakers
+                - generic [ref=f7e47]: "01"
+              - button "Quick view Leather Sneakers" [ref=f7e48] [cursor=pointer]
+            - generic [ref=f7e52]:
+              - button "Footwear Suede Loafers 02" [ref=f7e53] [cursor=pointer]:
+                - generic [ref=f7e55]:
+                  - generic [ref=f7e56]: Footwear
+                  - strong [ref=f7e57]: Suede Loafers
+                - generic [ref=f7e58]: "02"
+              - button "Quick view Suede Loafers" [ref=f7e59] [cursor=pointer]
+            - generic [ref=f7e63]:
+              - button "Tops Essential Cotton Tee 03" [ref=f7e64] [cursor=pointer]:
+                - generic [ref=f7e70]:
+                  - generic [ref=f7e71]: Tops
+                  - strong [ref=f7e72]: Essential Cotton Tee
+                - generic [ref=f7e73]: "03"
+              - button "Quick view Essential Cotton Tee" [ref=f7e74] [cursor=pointer]
+            - generic [ref=f7e78]:
+              - button "Accessories Ribbed Beanie 04" [ref=f7e79] [cursor=pointer]:
+                - generic [ref=f7e85]:
+                  - generic [ref=f7e86]: Accessories
+                  - strong [ref=f7e87]: Ribbed Beanie
+                - generic [ref=f7e88]: "04"
+              - button "Quick view Ribbed Beanie" [ref=f7e89] [cursor=pointer]
+            - generic [ref=f7e93]:
+              - button "Bottoms Wide-Leg Jeans 05" [ref=f7e94] [cursor=pointer]:
+                - generic [ref=f7e100]:
+                  - generic [ref=f7e101]: Bottoms
+                  - strong [ref=f7e102]: Wide-Leg Jeans
+                - generic [ref=f7e103]: "05"
+              - button "Quick view Wide-Leg Jeans" [ref=f7e104] [cursor=pointer]
+            - generic [ref=f7e108]:
+              - button "Dresses Satin Slip Dress 06" [ref=f7e109] [cursor=pointer]:
+                - generic [ref=f7e115]:
+                  - generic [ref=f7e116]: Dresses
+                  - strong [ref=f7e117]: Satin Slip Dress
+                - generic [ref=f7e118]: "06"
+              - button "Quick view Satin Slip Dress" [ref=f7e119] [cursor=pointer]
+            - generic [ref=f7e123]:
+              - button "Dresses Midi Wrap Dress 07" [ref=f7e124] [cursor=pointer]:
+                - generic [ref=f7e130]:
+                  - generic [ref=f7e131]: Dresses
+                  - strong [ref=f7e132]: Midi Wrap Dress
+                - generic [ref=f7e133]: "07"
+              - button "Quick view Midi Wrap Dress" [ref=f7e134] [cursor=pointer]
+            - generic [ref=f7e138]:
+              - button "Tops Linen Button-Down 08" [ref=f7e139] [cursor=pointer]:
+                - generic [ref=f7e145]:
+                  - generic [ref=f7e146]: Tops
+                  - strong [ref=f7e147]: Linen Button-Down
+                - generic [ref=f7e148]: "08"
+              - button "Quick view Linen Button-Down" [ref=f7e149] [cursor=pointer]
+            - generic [ref=f7e153]:
+              - button "Outerwear Oversized Blazer 09" [ref=f7e154] [cursor=pointer]:
+                - generic [ref=f7e160]:
+                  - generic [ref=f7e161]: Outerwear
+                  - strong [ref=f7e162]: Oversized Blazer
+                - generic [ref=f7e163]: "09"
+              - button "Quick view Oversized Blazer" [ref=f7e164] [cursor=pointer]
+            - generic [ref=f7e168]:
+              - button "Outerwear Cropped Denim Jacket 10" [ref=f7e169] [cursor=pointer]:
+                - generic [ref=f7e175]:
+                  - generic [ref=f7e176]: Outerwear
+                  - strong [ref=f7e177]: Cropped Denim Jacket
+                - generic [ref=f7e178]: "10"
+              - button "Quick view Cropped Denim Jacket" [ref=f7e179] [cursor=pointer]
+            - generic [ref=f7e183]:
+              - button "Accessories Canvas Tote Bag 11" [ref=f7e184] [cursor=pointer]:
+                - generic [ref=f7e190]:
+                  - generic [ref=f7e191]: Accessories
+                  - strong [ref=f7e192]: Canvas Tote Bag
+                - generic [ref=f7e193]: "11"
+              - button "Quick view Canvas Tote Bag" [ref=f7e194] [cursor=pointer]
+            - generic [ref=f7e198]:
+              - button "Bottoms Slim Chino Pants 12" [ref=f7e199] [cursor=pointer]:
+                - generic [ref=f7e205]:
+                  - generic [ref=f7e206]: Bottoms
+                  - strong [ref=f7e207]: Slim Chino Pants
+                - generic [ref=f7e208]: "12"
+              - button "Quick view Slim Chino Pants" [ref=f7e209] [cursor=pointer]
+        - region "Leather Sneakers product images" [ref=f7e213]:
+          - generic [ref=f7e214]:
+            - strong [ref=f7e219]: Product photo coming soon
+            - generic [ref=f7e220]: No photo added yet
+          - paragraph [ref=f7e221]: 01 / 12 · FOOTWEAR
+        - region "Purchase details" [ref=f7e222]:
+          - paragraph [ref=f7e223]: 01 — FOOTWEAR
+          - heading "Leather Sneakers" [level=2] [ref=f7e224]
+          - paragraph [ref=f7e225]: Low-top leather sneakers with a cushioned sole.
+          - paragraph [ref=f7e226]: ₱79.00
+          - link "Sign in to save this style" [ref=f7e227] [cursor=pointer]:
+            - /url: /account/sign-in
+          - generic [ref=f7e228]:
+            - generic [ref=f7e229]: SIZE SYSTEM
+            - combobox "SIZE SYSTEM" [ref=f7e230]:
+              - option "US"
+              - option "UK"
+              - option "EU"
+              - option "Unspecified legacy" [selected]
+          - group "SIZE" [ref=f7e231]:
+            - generic [ref=f7e233]:
+              - button "7" [pressed] [ref=f7e234] [cursor=pointer]
+              - button "8" [ref=f7e235] [cursor=pointer]
+              - button "9" [ref=f7e236] [cursor=pointer]
+          - group "COLOR" [ref=f7e237]:
+            - button "White" [pressed] [ref=f7e240] [cursor=pointer]
+          - button "Add to bag" [ref=f7e241] [cursor=pointer]
+          - paragraph [ref=f7e242]: 117 available in 7 · Unspecified legacy
+    - region "About Threadline" [ref=f7e244]:
+      - heading "About Threadline" [level=2] [ref=f7e245]
+      - paragraph [ref=f7e246]: Threadline’s online catalog brings together the clothing styles currently listed in the shop. Browse by category, then check the sizes, colors, and product details provided for each style.
+      - paragraph [ref=f7e247]: Product photos appear when they have been added to the catalog.
+    - contentinfo [ref=f7e248]:
+      - generic [ref=f7e249]: THREADLINE
+      - generic [ref=f7e250]: Prices are shown in Philippine pesos.
+    - dialog "Leather Sneakers" [ref=f7e269]:
+      - button "Close quick view" [active] [ref=f7e270] [cursor=pointer]
+      - generic [ref=f7e274]:
+        - generic [ref=f7e276]:
+          - strong [ref=f7e281]: Product photo coming soon
+          - generic [ref=f7e282]: No photo added yet
+        - generic [ref=f7e283]:
+          - paragraph [ref=f7e284]: FOOTWEAR
+          - heading "Leather Sneakers" [level=2] [ref=f7e285]
+          - paragraph [ref=f7e286]: Low-top leather sneakers with a cushioned sole.
+          - paragraph [ref=f7e287]: ₱79.00
+          - generic [ref=f7e288]:
+            - generic [ref=f7e289]: Size
+            - combobox "Choose size" [ref=f7e290]:
+              - option "7 · Unspecified legacy" [selected]
+              - option "8 · Unspecified legacy"
+              - option "9 · Unspecified legacy"
+          - generic [ref=f7e291]:
+            - generic [ref=f7e292]: Color
+            - combobox "Choose color" [ref=f7e293]:
+              - option "White" [selected]
+          - paragraph [ref=f7e294]: 117 available in 7
+          - button "Add to bag" [ref=f7e295] [cursor=pointer]
+  - generic [ref=f7e253]:
+    - generic [ref=f7e254]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f7e257]
+  - alert [ref=f7e268]

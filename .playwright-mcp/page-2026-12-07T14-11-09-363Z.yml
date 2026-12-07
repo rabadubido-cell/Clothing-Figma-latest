@@ -1,0 +1,6 @@
+- generic [active] [ref=f5e1]:
+  - main "Loading operations" [ref=f5e3]:
+    - generic [ref=f5e14]: Loading inventory and operations data…
+  - generic [ref=f5e17]:
+    - generic [ref=f5e18]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f5e21]

@@ -1,0 +1,111 @@
+- generic [ref=f4e1]:
+  - generic [ref=f4e3]:
+    - banner [ref=f4e4]:
+      - link "Threadline home" [ref=f4e5] [cursor=pointer]:
+        - /url: /
+        - text: THREADLINE
+      - navigation "Store navigation" [ref=f4e6]:
+        - link "Shop" [ref=f4e7] [cursor=pointer]:
+          - /url: /shop
+        - link "About" [ref=f4e8] [cursor=pointer]:
+          - /url: /shop#about
+        - link "Account" [ref=f4e9] [cursor=pointer]:
+          - /url: /account
+      - generic [ref=f4e10]:
+        - button "Switch to light theme" [active] [pressed] [ref=f4e270] [cursor=pointer]
+        - link "Shopping bag, 0 items" [ref=f4e15] [cursor=pointer]:
+          - /url: /checkout
+          - text: Bag
+          - generic [ref=f4e19]: "0"
+    - main [ref=f4e20]:
+      - generic [ref=f4e21]:
+        - heading "Shop all styles" [level=1] [ref=f4e22]
+        - generic [ref=f4e23]:
+          - paragraph [ref=f4e24]: Choose a style, then find its available color and size.
+          - generic [ref=f4e25]: 2 styles
+      - generic "Filter styles" [ref=f4e26]:
+        - generic [ref=f4e27]:
+          - generic [ref=f4e28]: Category
+          - combobox "Category" [ref=f4e29]:
+            - option "All categories"
+            - option "Accessories"
+            - option "Bottoms"
+            - option "Dresses"
+            - option "Footwear"
+            - option "Outerwear"
+            - option "Tops" [selected]
+        - generic [ref=f4e30]:
+          - generic [ref=f4e31]: Available color
+          - combobox "Available color" [ref=f4e32]:
+            - option "All colors" [selected]
+            - option "Beige"
+            - option "Black"
+            - option "Blue"
+            - option "Charcoal"
+            - option "Natural"
+            - option "Navy"
+            - option "Sage"
+            - option "Sand"
+            - option "Tan"
+            - option "White"
+      - generic [ref=f4e33]:
+        - complementary "Style run" [ref=f4e34]:
+          - heading "Styles" [level=2] [ref=f4e35]
+          - generic [ref=f4e36]:
+            - generic [ref=f4e63]:
+              - button "Tops Essential Cotton Tee 01" [ref=f4e261] [cursor=pointer]:
+                - generic [ref=f4e70]:
+                  - generic [ref=f4e71]: Tops
+                  - strong [ref=f4e72]: Essential Cotton Tee
+                - generic [ref=f4e73]: "01"
+              - button "Quick view Essential Cotton Tee" [ref=f4e74] [cursor=pointer]
+            - generic [ref=f4e138]:
+              - button "Tops Linen Button-Down 02" [ref=f4e262] [cursor=pointer]:
+                - generic [ref=f4e145]:
+                  - generic [ref=f4e146]: Tops
+                  - strong [ref=f4e147]: Linen Button-Down
+                - generic [ref=f4e148]: "02"
+              - button "Quick view Linen Button-Down" [ref=f4e149] [cursor=pointer]
+        - region "Essential Cotton Tee product images" [ref=f4e263]:
+          - generic [ref=f4e214]:
+            - strong [ref=f4e219]: Product photo coming soon
+            - generic [ref=f4e220]: No photo added yet
+          - paragraph [ref=f4e221]: 03 / 12 · TOPS
+        - region "Purchase details" [ref=f4e222]:
+          - paragraph [ref=f4e223]: 03 — TOPS
+          - heading "Essential Cotton Tee" [level=2] [ref=f4e264]
+          - paragraph [ref=f4e225]: Midweight 100% cotton tee with a relaxed fit.
+          - paragraph [ref=f4e226]: ₱19.90
+          - link "Sign in to save this style" [ref=f4e227] [cursor=pointer]:
+            - /url: /account/sign-in
+          - generic [ref=f4e228]:
+            - generic [ref=f4e229]: SIZE SYSTEM
+            - combobox "SIZE SYSTEM" [ref=f4e230]:
+              - option "International alpha"
+              - option "US"
+              - option "UK"
+              - option "EU"
+              - option "Waist (in)"
+              - option "Unspecified legacy" [selected]
+          - group "SIZE" [ref=f4e231]:
+            - generic [ref=f4e233]:
+              - button "S" [pressed] [ref=f4e265] [cursor=pointer]
+              - button "M" [ref=f4e266] [cursor=pointer]
+              - button "L" [ref=f4e267] [cursor=pointer]
+          - group "COLOR" [ref=f4e237]:
+            - generic [ref=f4e239]:
+              - button "Black" [ref=f4e268] [cursor=pointer]
+              - button "White" [pressed] [ref=f4e240] [cursor=pointer]
+          - button "Add to bag" [ref=f4e241] [cursor=pointer]
+          - paragraph [ref=f4e242]: 79 available in S · International alpha
+    - region "About Threadline" [ref=f4e244]:
+      - heading "About Threadline" [level=2] [ref=f4e245]
+      - paragraph [ref=f4e246]: Threadline’s online catalog brings together the clothing styles currently listed in the shop. Browse by category, then check the sizes, colors, and product details provided for each style.
+      - paragraph [ref=f4e247]: Product photos appear when they have been added to the catalog.
+    - contentinfo [ref=f4e248]:
+      - generic [ref=f4e249]: THREADLINE
+      - generic [ref=f4e250]: Prices are shown in Philippine pesos.
+  - generic [ref=f4e253]:
+    - generic [ref=f4e254]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f4e257]
+  - alert [ref=f4e269]

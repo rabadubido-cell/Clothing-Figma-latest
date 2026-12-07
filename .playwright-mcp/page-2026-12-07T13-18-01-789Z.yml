@@ -1,0 +1,41 @@
+- generic [ref=f10e1]:
+  - generic [active]:
+    - generic [ref=f10e4]:
+      - generic [ref=f10e5]:
+        - navigation [ref=f10e7]:
+          - button [disabled] [ref=f10e8]:
+            - img "previous" [ref=f10e9]
+          - generic [ref=f10e11]:
+            - generic [ref=f10e12]: 1/
+            - generic [ref=f10e13]: "1"
+          - button [disabled] [ref=f10e14]:
+            - img "next" [ref=f10e15]
+        - generic [ref=f10e18]:
+          - generic "No Next.js version data was found." [ref=f10e21]: Next.js 16.5.0 (unknown)
+          - generic [ref=f10e22]: Turbopack
+      - dialog "Runtime PostgresError" [ref=f10e24]:
+        - generic [ref=f10e27]:
+          - generic [ref=f10e28]:
+            - generic [ref=f10e29]:
+              - generic [ref=f10e30]: Runtime PostgresError
+              - generic [ref=f10e31]: Server
+            - generic [ref=f10e32]:
+              - button "Copy Error Info" [ref=f10e33] [cursor=pointer]
+              - button "No related documentation found" [disabled] [ref=f10e36]
+              - button "Attach Node.js inspector" [ref=f10e39] [cursor=pointer]
+          - generic [ref=f10e48]: relation "public.product_sizes" does not exist
+    - generic [ref=f10e53]:
+      - generic [ref=f10e54]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+      - generic [ref=f10e56]:
+        - button "Open Next.js Dev Tools" [ref=f10e57]
+        - button "Open 1 issue" [ref=f10e62]:
+          - generic [ref=f10e63]:
+            - generic [aria-hidden] [ref=f10e64]: "0"
+            - generic [ref=f10e65]: "1"
+          - text: Issue
+        - button "Collapse badge" [ref=f10e66]
+  - generic [ref=f10e70]:
+    - heading "This page couldn’t load" [level=1] [ref=f10e73]
+    - paragraph [ref=f10e74]: A server error occurred. Reload to try again.
+    - button "Reload" [ref=f10e77] [cursor=pointer]
+  - paragraph [ref=f10e78]: ERROR 866674822

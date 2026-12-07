@@ -1,0 +1,181 @@
+- generic [active] [ref=f16e1]:
+  - generic [ref=f16e3]:
+    - banner [ref=f16e4]:
+      - link "Threadline home" [ref=f16e5] [cursor=pointer]:
+        - /url: /
+        - text: THREADLINE
+      - navigation "Store navigation" [ref=f16e6]:
+        - link "Shop" [ref=f16e7] [cursor=pointer]:
+          - /url: /shop
+        - link "About" [ref=f16e8] [cursor=pointer]:
+          - /url: /shop#about
+        - link "Account" [ref=f16e9] [cursor=pointer]:
+          - /url: /account
+      - generic [ref=f16e10]:
+        - button "Switch to dark theme" [ref=f16e11] [cursor=pointer]:
+          - generic [ref=f16e14]: Dark
+        - link "Shopping bag, 0 items" [ref=f16e15] [cursor=pointer]:
+          - /url: /checkout
+          - text: Bag
+          - generic [ref=f16e19]: "0"
+    - main [ref=f16e20]:
+      - generic [ref=f16e21]:
+        - heading "Explore the collection." [level=1] [ref=f16e22]
+        - generic [ref=f16e23]:
+          - paragraph [ref=f16e24]: Browse the categories and styles currently listed in the catalog.
+          - generic [ref=f16e25]: 12 styles
+        - link "Shop all styles" [ref=f16e26] [cursor=pointer]:
+          - /url: /shop
+      - region "Browse by category" [ref=f16e29]:
+        - heading "Browse by category" [level=2] [ref=f16e30]
+        - generic [ref=f16e31]:
+          - link "Accessories 2 styles" [ref=f16e32] [cursor=pointer]:
+            - /url: /shop?category=Accessories
+            - strong [ref=f16e33]: Accessories
+            - generic [ref=f16e34]: 2 styles
+          - link "Bottoms 2 styles" [ref=f16e37] [cursor=pointer]:
+            - /url: /shop?category=Bottoms
+            - strong [ref=f16e38]: Bottoms
+            - generic [ref=f16e39]: 2 styles
+          - link "Dresses 2 styles" [ref=f16e42] [cursor=pointer]:
+            - /url: /shop?category=Dresses
+            - strong [ref=f16e43]: Dresses
+            - generic [ref=f16e44]: 2 styles
+          - link "Footwear 2 styles" [ref=f16e47] [cursor=pointer]:
+            - /url: /shop?category=Footwear
+            - strong [ref=f16e48]: Footwear
+            - generic [ref=f16e49]: 2 styles
+          - link "Outerwear 2 styles" [ref=f16e52] [cursor=pointer]:
+            - /url: /shop?category=Outerwear
+            - strong [ref=f16e53]: Outerwear
+            - generic [ref=f16e54]: 2 styles
+          - link "Tops 2 styles" [ref=f16e57] [cursor=pointer]:
+            - /url: /shop?category=Tops
+            - strong [ref=f16e58]: Tops
+            - generic [ref=f16e59]: 2 styles
+      - generic [ref=f16e62]:
+        - complementary "Style run" [ref=f16e63]:
+          - heading "Styles" [level=2] [ref=f16e64]
+          - generic [ref=f16e65]:
+            - generic [ref=f16e66]:
+              - button "Footwear Leather Sneakers 01" [ref=f16e67] [cursor=pointer]:
+                - generic [ref=f16e73]:
+                  - generic [ref=f16e74]: Footwear
+                  - strong [ref=f16e75]: Leather Sneakers
+                - generic [ref=f16e76]: "01"
+              - button "Quick view Leather Sneakers" [ref=f16e77] [cursor=pointer]
+            - generic [ref=f16e81]:
+              - button "Footwear Suede Loafers 02" [ref=f16e82] [cursor=pointer]:
+                - generic [ref=f16e84]:
+                  - generic [ref=f16e85]: Footwear
+                  - strong [ref=f16e86]: Suede Loafers
+                - generic [ref=f16e87]: "02"
+              - button "Quick view Suede Loafers" [ref=f16e88] [cursor=pointer]
+            - generic [ref=f16e92]:
+              - button "Tops Essential Cotton Tee 03" [ref=f16e93] [cursor=pointer]:
+                - generic [ref=f16e99]:
+                  - generic [ref=f16e100]: Tops
+                  - strong [ref=f16e101]: Essential Cotton Tee
+                - generic [ref=f16e102]: "03"
+              - button "Quick view Essential Cotton Tee" [ref=f16e103] [cursor=pointer]
+            - generic [ref=f16e107]:
+              - button "Accessories Ribbed Beanie 04" [ref=f16e108] [cursor=pointer]:
+                - generic [ref=f16e114]:
+                  - generic [ref=f16e115]: Accessories
+                  - strong [ref=f16e116]: Ribbed Beanie
+                - generic [ref=f16e117]: "04"
+              - button "Quick view Ribbed Beanie" [ref=f16e118] [cursor=pointer]
+            - generic [ref=f16e122]:
+              - button "Bottoms Wide-Leg Jeans 05" [ref=f16e123] [cursor=pointer]:
+                - generic [ref=f16e129]:
+                  - generic [ref=f16e130]: Bottoms
+                  - strong [ref=f16e131]: Wide-Leg Jeans
+                - generic [ref=f16e132]: "05"
+              - button "Quick view Wide-Leg Jeans" [ref=f16e133] [cursor=pointer]
+            - generic [ref=f16e137]:
+              - button "Dresses Satin Slip Dress 06" [ref=f16e138] [cursor=pointer]:
+                - generic [ref=f16e144]:
+                  - generic [ref=f16e145]: Dresses
+                  - strong [ref=f16e146]: Satin Slip Dress
+                - generic [ref=f16e147]: "06"
+              - button "Quick view Satin Slip Dress" [ref=f16e148] [cursor=pointer]
+            - generic [ref=f16e152]:
+              - button "Dresses Midi Wrap Dress 07" [ref=f16e153] [cursor=pointer]:
+                - generic [ref=f16e159]:
+                  - generic [ref=f16e160]: Dresses
+                  - strong [ref=f16e161]: Midi Wrap Dress
+                - generic [ref=f16e162]: "07"
+              - button "Quick view Midi Wrap Dress" [ref=f16e163] [cursor=pointer]
+            - generic [ref=f16e167]:
+              - button "Tops Linen Button-Down 08" [ref=f16e168] [cursor=pointer]:
+                - generic [ref=f16e174]:
+                  - generic [ref=f16e175]: Tops
+                  - strong [ref=f16e176]: Linen Button-Down
+                - generic [ref=f16e177]: "08"
+              - button "Quick view Linen Button-Down" [ref=f16e178] [cursor=pointer]
+            - generic [ref=f16e182]:
+              - button "Outerwear Oversized Blazer 09" [ref=f16e183] [cursor=pointer]:
+                - generic [ref=f16e189]:
+                  - generic [ref=f16e190]: Outerwear
+                  - strong [ref=f16e191]: Oversized Blazer
+                - generic [ref=f16e192]: "09"
+              - button "Quick view Oversized Blazer" [ref=f16e193] [cursor=pointer]
+            - generic [ref=f16e197]:
+              - button "Outerwear Cropped Denim Jacket 10" [ref=f16e198] [cursor=pointer]:
+                - generic [ref=f16e204]:
+                  - generic [ref=f16e205]: Outerwear
+                  - strong [ref=f16e206]: Cropped Denim Jacket
+                - generic [ref=f16e207]: "10"
+              - button "Quick view Cropped Denim Jacket" [ref=f16e208] [cursor=pointer]
+            - generic [ref=f16e212]:
+              - button "Accessories Canvas Tote Bag 11" [ref=f16e213] [cursor=pointer]:
+                - generic [ref=f16e219]:
+                  - generic [ref=f16e220]: Accessories
+                  - strong [ref=f16e221]: Canvas Tote Bag
+                - generic [ref=f16e222]: "11"
+              - button "Quick view Canvas Tote Bag" [ref=f16e223] [cursor=pointer]
+            - generic [ref=f16e227]:
+              - button "Bottoms Slim Chino Pants 12" [ref=f16e228] [cursor=pointer]:
+                - generic [ref=f16e234]:
+                  - generic [ref=f16e235]: Bottoms
+                  - strong [ref=f16e236]: Slim Chino Pants
+                - generic [ref=f16e237]: "12"
+              - button "Quick view Slim Chino Pants" [ref=f16e238] [cursor=pointer]
+        - region "Leather Sneakers product images" [ref=f16e242]:
+          - generic [ref=f16e243]:
+            - strong [ref=f16e248]: Product photo coming soon
+            - generic [ref=f16e249]: No photo added yet
+          - paragraph [ref=f16e250]: 01 / 12 · FOOTWEAR
+        - region "Purchase details" [ref=f16e251]:
+          - paragraph [ref=f16e252]: 01 — FOOTWEAR
+          - heading "Leather Sneakers" [level=2] [ref=f16e253]
+          - paragraph [ref=f16e254]: Low-top leather sneakers with a cushioned sole.
+          - paragraph [ref=f16e255]: ₱79.00
+          - link "Sign in to save this style" [ref=f16e256] [cursor=pointer]:
+            - /url: /account/sign-in
+          - generic [ref=f16e257]:
+            - generic [ref=f16e258]: SIZE SYSTEM
+            - combobox "SIZE SYSTEM" [ref=f16e259]:
+              - option "US"
+              - option "UK"
+              - option "EU"
+              - option "Unspecified legacy" [selected]
+          - group "SIZE" [ref=f16e260]:
+            - generic [ref=f16e262]:
+              - button "7" [pressed] [ref=f16e263] [cursor=pointer]
+              - button "8" [ref=f16e264] [cursor=pointer]
+              - button "9" [ref=f16e265] [cursor=pointer]
+          - group "COLOR" [ref=f16e266]:
+            - button "White" [pressed] [ref=f16e269] [cursor=pointer]
+          - button "Add to bag" [ref=f16e270] [cursor=pointer]
+          - paragraph [ref=f16e271]: 117 available in 7 · Unspecified legacy
+    - region "About Threadline" [ref=f16e273]:
+      - heading "About Threadline" [level=2] [ref=f16e274]
+      - paragraph [ref=f16e275]: Threadline’s online catalog brings together the clothing styles currently listed in the shop. Browse by category, then check the sizes, colors, and product details provided for each style.
+      - paragraph [ref=f16e276]: Product photos appear when they have been added to the catalog.
+    - contentinfo [ref=f16e277]:
+      - generic [ref=f16e278]: THREADLINE
+      - generic [ref=f16e279]: Prices are shown in Philippine pesos.
+  - generic [ref=f16e282]:
+    - generic [ref=f16e283]: Drag to move the badge to another corner. To move it with a keyboard, open Preferences and choose Position.
+    - button "Open Next.js Dev Tools" [ref=f16e286]
