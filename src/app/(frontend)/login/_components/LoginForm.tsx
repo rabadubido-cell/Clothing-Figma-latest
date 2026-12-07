@@ -1,33 +1,38 @@
 'use client'
 
-import { useState } from 'react'
-import { ArrowRight, LockKeyhole } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ArrowRight, LoaderCircle, LockKeyhole } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 
 export function LoginForm() {
   const router = useRouter()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const pendingRef = useRef(false)
 
   async function submit(formData: FormData) {
+    if (pendingRef.current) return
+    pendingRef.current = true
     setPending(true)
     setError('')
-    const response = await fetch('/api/app/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: formData.get('email'),
-        password: formData.get('password'),
-      }),
-    })
-    const result = (await response.json()) as { error?: string }
-    if (!response.ok) {
-      setError(result.error ?? 'Unable to sign in. Try again.')
+    try {
+      const response = await fetch('/api/app/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: formData.get('email'),
+          password: formData.get('password'),
+        }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to sign in. Try again.')
+      router.replace('/admin/dashboard')
+      router.refresh()
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Unable to sign in. Try again.')
+      pendingRef.current = false
       setPending(false)
-      return
     }
-    router.replace('/dashboard')
-    router.refresh()
   }
 
   return (
@@ -68,8 +73,17 @@ export function LoginForm() {
           {error}
         </p>
       )}
-      <button className="primary-button w-full justify-center" disabled={pending} type="submit">
-        <LockKeyhole aria-hidden="true" size={17} strokeWidth={2} />
+      <button
+        aria-busy={pending}
+        className="primary-button w-full justify-center"
+        disabled={pending}
+        type="submit"
+      >
+        {pending ? (
+          <LoaderCircle aria-hidden="true" className="animate-spin" size={17} />
+        ) : (
+          <LockKeyhole aria-hidden="true" size={17} strokeWidth={2} />
+        )}
         {pending ? 'Signing in…' : 'Sign in securely'}
         {!pending && <ArrowRight aria-hidden="true" size={17} strokeWidth={2} />}
       </button>

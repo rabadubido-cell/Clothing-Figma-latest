@@ -22,6 +22,7 @@ CREATE TABLE public.categories (
 CREATE TABLE public.products (
   product_id integer NOT NULL DEFAULT nextval('products_product_id_seq'::regclass),
   category_id integer NOT NULL,
+  supplier_id integer,
   product_name character varying NOT NULL,
   description text,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
@@ -91,6 +92,9 @@ CREATE TABLE public.suppliers (
   status character varying NOT NULL DEFAULT 'Active'::character varying CHECK (status::text = ANY (ARRAY['Active'::character varying, 'Inactive'::character varying]::text[])),
   CONSTRAINT suppliers_pkey PRIMARY KEY (supplier_id)
 );
+ALTER TABLE public.products
+  ADD CONSTRAINT products_supplier_id_fkey
+  FOREIGN KEY (supplier_id) REFERENCES public.suppliers(supplier_id) ON DELETE RESTRICT;
 CREATE TABLE public.supplier_products (
   supplier_product_id integer NOT NULL DEFAULT nextval('supplier_products_supplier_product_id_seq'::regclass),
   supplier_id integer NOT NULL,
@@ -135,3 +139,30 @@ CREATE TABLE public.po_receipts (
   CONSTRAINT po_receipts_po_item_id_fkey FOREIGN KEY (po_item_id) REFERENCES public.purchase_order_items(po_item_id),
   CONSTRAINT po_receipts_received_by_fkey FOREIGN KEY (received_by) REFERENCES public.users(user_id)
 );
+
+-- Threadline storefront and order-operation tables are added by:
+-- supabase/migrations/20261206150000_threadline_storefront_operations.sql
+-- supabase/migrations/20261206233000_product_image_gallery.sql
+-- supabase/migrations/20261207000000_variant_owned_images.sql
+--
+-- Storefront additions:
+-- products.image_url (legacy primary image URL; retained but no longer displayed)
+-- customer_profiles (verified Supabase Auth customer profile)
+-- customer_addresses (saved PH delivery addresses)
+-- shipping_zones / shipping_zone_provinces (staff-configured PH shipping rates)
+-- customer_orders / customer_order_items / customer_order_events
+-- customer_return_requests / customer_return_items
+-- operations_notifications / operations_notification_reads
+-- product_images (legacy ordered product image gallery; retained without automatic reassignment)
+-- product_variants.active (controls storefront/integration visibility)
+-- product_variant_images (ordered variant image files, stored by storage path)
+--
+-- The migrations also create the product-images public Storage bucket and its
+-- upload size/MIME constraints. Customer records are read under owner-scoped
+-- policies; staff mutations are handled through the authenticated app API.
+
+-- supabase/migrations/20261207230000_threadline_audience_wishlist.sql
+-- adds nullable products.audience (women, men, unisex) without assigning old
+-- products, plus customer_wishlists keyed by verified customer auth ID and
+-- product ID with owner-scoped read/insert/delete policies. It also adds a
+-- sales date index for bounded monthly/category analytics.

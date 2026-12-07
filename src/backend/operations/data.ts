@@ -1,5 +1,6 @@
 import 'server-only'
 import { sql } from '@/lib/db'
+import { createSupabaseAuthStatelessClient } from '@/lib/supabase'
 import type { AppUser } from '@/backend/access/staff'
 
 /**
@@ -54,16 +55,39 @@ const poStatusMap: Record<string, string> = {
 
 export type OperationsData = Awaited<ReturnType<typeof getOperationsData>>
 
+type ProductImage = {
+  id: string
+  url: string
+  altText: string
+  optimized: boolean
+}
+
+type CatalogImageRow = {
+  id: string | number
+  storagePath: string
+  altText: string
+}
+
 export async function getOperationsData(_user?: AppUser) {
-  const [catalog, activity, supply] = await Promise.all([getCatalog(), getActivity(), getSupplyChain()])
+  const [catalog, activity, supply, customerOrders, customerReturns, notifications] =
+    await Promise.all([
+      getCatalog(),
+      getActivity(),
+      getSupplyChain(),
+      getCustomerOrders(),
+      getCustomerReturns(),
+      getNotifications(_user),
+    ])
 
   const productRows = catalog.products.map((product) => ({
     id: product.id,
     name: product.name,
     category: product.category,
-    styleCode: `STYLE-${product.id.padStart(4, '0')}`,
-    season: 'Core',
-    status: 'Active',
+    audience: product.audience,
+    styleCode: product.id,
+    status: catalog.variants.some((variant) => variant.productId === product.id && variant.isActive)
+      ? 'Active'
+      : 'Inactive',
     description: product.description,
   }))
 
@@ -72,15 +96,19 @@ export async function getOperationsData(_user?: AppUser) {
     return {
       id: variant.id,
       productId: variant.productId,
+      productSizeId: variant.productSizeId,
+      sizeOptionId: String(variant.sizeOptionId),
+      canEditSizeColor: variant.canEditSizeColor,
       sku: variant.sku,
       product: product?.name ?? `Product ${variant.productId}`,
-      styleCode: product?.styleCode ?? 'STYLE',
-      season: product?.season ?? 'Core',
+      styleCode: product?.styleCode ?? variant.productId,
       size: variant.size,
       color: variant.color,
+      isActive: variant.isActive,
+      images: variant.images,
       stock: variant.stock,
-      reserved: 0,
-      available: variant.stock,
+      reserved: variant.reserved,
+      available: Math.max(0, variant.stock - variant.reserved),
       inbound: variant.inbound,
       recentSales: variant.recentSales,
       reorderPoint: variant.reorderPoint,
@@ -100,6 +128,9 @@ export async function getOperationsData(_user?: AppUser) {
     categories: catalog.categories,
     products: productRows,
     variants: variantRows,
+    sizeOptions: catalog.sizeOptions,
+    colors: catalog.colors,
+    sizeGroups: catalog.sizeGroups,
     transactions: activity.transactions.map((item) => {
       const { reason, reference } = splitRemarks(item.remarks)
       return {
@@ -111,16 +142,19 @@ export async function getOperationsData(_user?: AppUser) {
         balance: item.balance,
         reference,
         reason,
-        location: 'Main Warehouse',
-        destination: '',
       }
     }),
     sales: activity.sales,
+    customerOrders,
+    customerReturns,
+    notifications,
     suppliers: supply.suppliers,
+    supplierProducts: supply.supplierProducts,
     purchaseOrders: supply.purchaseOrders,
     receipts: supply.receipts,
     users: supply.users,
     stockTimeline: activity.stockTimeline,
+    salesAnalytics: activity.salesAnalytics,
     locations: [] as Array<{ id: string; name: string }>,
     locationInventory: [],
     transfers: [] as Array<{
@@ -158,14 +192,257 @@ export async function getOperationsData(_user?: AppUser) {
   }
 }
 
+async function getCustomerOrders() {
+  const rows = await sql<
+    {
+      id: string | number
+      number: string
+      source: string
+      externalReference: string | null
+      customerName: string
+      customerEmail: string
+      recipientName: string
+      shippingPhone: string
+      province: string
+      city: string
+      barangay: string
+      streetAddress: string
+      postalCode: string | null
+      landmark: string | null
+      subtotal: number | string
+      shippingFee: number | string
+      total: number | string
+      paymentMethod: string
+      paymentStatus: string
+      status: string
+      createdAt: Date | string
+      deliveredAt: Date | string | null
+      courierName: string | null
+      trackingNumber: string | null
+      refundAmount: number | string
+      refundReference: string | null
+      items: Array<{
+        id: string | number
+        productName: string
+        sku: string
+        size: string
+        sizeSystem: string | null
+        color: string
+        quantity: number
+        unitPrice: number | string
+      }>
+    }[]
+  >`
+      select
+        o.order_id as id,
+        o.order_number as number,
+        o.source,
+        o.external_reference as "externalReference",
+        o.customer_name as "customerName",
+        o.customer_email as "customerEmail",
+        o.recipient_name as "recipientName",
+        o.shipping_phone as "shippingPhone",
+        o.province,
+        o.city,
+        o.barangay,
+        o.street_address as "streetAddress",
+        o.postal_code as "postalCode",
+        o.landmark,
+        o.subtotal,
+        o.shipping_fee as "shippingFee",
+        o.total_amount as total,
+        o.payment_method as "paymentMethod",
+        o.payment_status as "paymentStatus",
+        o.status,
+        o.created_at as "createdAt",
+        o.delivered_at as "deliveredAt",
+        o.courier_name as "courierName",
+        o.tracking_number as "trackingNumber",
+        o.refund_amount as "refundAmount",
+        o.refund_reference as "refundReference",
+        coalesce((
+          select json_agg(json_build_object(
+            'id', i.order_item_id,
+            'productName', i.product_name,
+            'sku', i.sku,
+            'size', i.size,
+            'sizeSystem', i.size_system,
+            'color', i.color,
+            'quantity', i.quantity,
+            'unitPrice', i.unit_price
+          ) order by i.order_item_id)
+          from public.customer_order_items i
+          where i.order_id = o.order_id
+        ), '[]'::json) as items
+      from public.customer_orders o
+      order by o.created_at desc, o.order_id desc
+      limit 100
+    `
+  return rows.map((order) => ({
+    ...order,
+    id: String(order.id),
+    createdAt: toISO(order.createdAt) ?? new Date().toISOString(),
+    deliveredAt: toISO(order.deliveredAt),
+    subtotal: toNumber(order.subtotal),
+    shippingFee: toNumber(order.shippingFee),
+    total: toNumber(order.total),
+    refundAmount: toNumber(order.refundAmount),
+    items: order.items.map((item) => ({
+      ...item,
+      id: String(item.id),
+      quantity: toNumber(item.quantity),
+      unitPrice: toNumber(item.unitPrice),
+    })),
+  }))
+}
+
+async function getCustomerReturns() {
+  const rows = await sql<
+    {
+      id: string | number
+      number: string
+      orderId: string | number
+      orderNumber: string
+      status: string
+      reason: string
+      decisionNote: string | null
+      refundAmount: number | string
+      refundReference: string | null
+      requestedAt: Date | string
+      items: Array<{
+        id: string | number
+        orderItemId: string | number
+        productName: string
+        sku: string
+        size: string
+        sizeSystem: string | null
+        color: string
+        unitPrice: number | string
+        quantityRequested: number
+        quantityApproved: number
+        quantityReceived: number
+        quantityResalable: number
+        conditionNotes: string | null
+      }>
+    }[]
+  >`
+    select
+      r.return_id as id,
+      r.return_number as number,
+      o.order_id as "orderId",
+      o.order_number as "orderNumber",
+      r.status,
+      r.reason,
+      r.decision_note as "decisionNote",
+      r.refund_amount as "refundAmount",
+      r.refund_reference as "refundReference",
+      r.requested_at as "requestedAt",
+      coalesce((
+        select json_agg(json_build_object(
+          'id', ri.return_item_id,
+          'orderItemId', oi.order_item_id,
+          'productName', oi.product_name,
+          'sku', oi.sku,
+          'size', oi.size,
+          'sizeSystem', oi.size_system,
+          'color', oi.color,
+          'unitPrice', oi.unit_price,
+          'quantityRequested', ri.quantity_requested,
+          'quantityApproved', ri.quantity_approved,
+          'quantityReceived', ri.quantity_received,
+          'quantityResalable', ri.quantity_resalable,
+          'conditionNotes', ri.condition_notes
+        ) order by ri.return_item_id)
+        from public.customer_return_items ri
+        join public.customer_order_items oi on oi.order_item_id = ri.order_item_id
+        where ri.return_id = r.return_id
+      ), '[]'::json) as items
+    from public.customer_return_requests r
+    join public.customer_orders o on o.order_id = r.order_id
+    order by r.requested_at desc, r.return_id desc
+    limit 100
+  `
+  return rows.map((item) => ({
+    ...item,
+    id: String(item.id),
+    orderId: String(item.orderId),
+    requestedAt: toISO(item.requestedAt) ?? new Date().toISOString(),
+    refundAmount: toNumber(item.refundAmount),
+    items: item.items.map((line) => ({
+      ...line,
+      id: String(line.id),
+      orderItemId: String(line.orderItemId),
+      unitPrice: toNumber(line.unitPrice),
+      quantityRequested: toNumber(line.quantityRequested),
+      quantityApproved: toNumber(line.quantityApproved),
+      quantityReceived: toNumber(line.quantityReceived),
+      quantityResalable: toNumber(line.quantityResalable),
+    })),
+  }))
+}
+
+async function getNotifications(user?: AppUser) {
+  if (!user) return []
+  const rows = await sql<
+    {
+      id: string | number
+      title: string
+      message: string
+      entityType: 'customer_order' | 'purchase_order' | 'return'
+      entityId: number
+      createdAt: Date | string
+      readAt: Date | string | null
+    }[]
+  >`
+    select
+      n.notification_id as id,
+      n.title,
+      n.message,
+      n.entity_type as "entityType",
+      n.entity_id as "entityId",
+      n.created_at as "createdAt",
+      r.read_at as "readAt"
+    from public.operations_notifications n
+    left join public.operations_notification_reads r
+      on r.notification_id = n.notification_id and r.user_id = ${user.id}::uuid
+    where n.target_roles @> ARRAY[${user.role}]::text[]
+    order by n.created_at desc, n.notification_id desc
+    limit 25
+  `
+  return rows.map((row) => ({
+    ...row,
+    id: String(row.id),
+    createdAt: toISO(row.createdAt) ?? new Date().toISOString(),
+    readAt: toISO(row.readAt),
+  }))
+}
+
 type CatalogRow = {
   categories: Array<{ id: string; name: string }>
-  products: Array<{ id: string; name: string; category: string; description: string }>
+  products: Array<{
+    id: string
+    name: string
+    category: string
+    description: string
+    audience: string | null
+  }>
+  sizeOptions: Array<{ id: string; name: string; system: string; sortOrder: number }>
+  colors: Array<{ id: string; name: string }>
+  sizeGroups: Array<{
+    id: string
+    productId: string
+    size: string
+    sizeSystem: string
+    equivalents: Record<string, string>
+  }>
   variants: Array<{
     id: string
     productId: string
+    productSizeId: string
+    sizeOptionId: string
     sku: string
     size: string
+    sizeSystem: string
     color: string
     price: number
     cost: number
@@ -174,29 +451,63 @@ type CatalogRow = {
     safetyStock: number
     recentSales: number
     inbound: number
+    reserved: number
+    isActive: boolean
+    canEditSizeColor: boolean
+    images: ProductImage[]
   }>
 }
 
 async function getCatalog(): Promise<CatalogRow> {
+  const imageStorage = createSupabaseAuthStatelessClient().storage.from('product-images')
   const rows = await sql<
     {
       categories: CatalogRow['categories']
       products: CatalogRow['products']
-      variants: CatalogRow['variants']
+      sizeOptions: CatalogRow['sizeOptions']
+      colors: CatalogRow['colors']
+      sizeGroups: CatalogRow['sizeGroups']
+      variants: Array<
+        Omit<CatalogRow['variants'][number], 'images'> & { images: CatalogImageRow[] }
+      >
     }[]
   >`
     with variant_rows as (
       select
         v.variant_id,
         v.product_id,
+        ps.product_size_id,
+        ps.size_id,
         v.sku,
-        v.size,
-        v.color,
+        size.size_name,
+        size.size_system,
+        color.color_name,
+        v.active as is_active,
         v.price,
         v.cost,
         coalesce(i.quantity_on_hand, 0) as stock,
         coalesce(i.reorder_point, 10) as reorder_point,
         coalesce(i.safety_stock, 5) as safety_stock,
+        not exists (
+          select 1 from public.sale_items si where si.variant_id = v.variant_id
+        )
+        and not exists (
+          select 1 from public.customer_order_items oi where oi.variant_id = v.variant_id
+        )
+        and not exists (
+          select 1 from public.purchase_order_items poi where poi.variant_id = v.variant_id
+        )
+        and not exists (
+          select 1 from public.inventory_transactions t where t.variant_id = v.variant_id
+        )
+        and coalesce(i.quantity_on_hand, 0) = 0 as can_edit_size_color,
+        coalesce((
+          select sum(oi.quantity)
+          from public.customer_order_items oi
+          join public.customer_orders o on o.order_id = oi.order_id
+          where oi.variant_id = v.variant_id
+            and o.status in ('pending_review', 'accepted', 'preparing')
+        ), 0) as reserved,
         coalesce((
           select sum(si.quantity)
           from public.sale_items si
@@ -219,6 +530,9 @@ async function getCatalog(): Promise<CatalogRow> {
             and po.status in ('Ordered', 'Partially Received')
         ), 0) as inbound
       from public.product_variants v
+      join public.product_sizes ps on ps.product_size_id = v.product_size_id
+      join public.sizes size on size.size_id = ps.size_id
+      join public.colors color on color.color_id = v.color_id
       left join public.inventory i on i.variant_id = v.variant_id
       order by v.variant_id
       limit 200
@@ -235,7 +549,8 @@ async function getCatalog(): Promise<CatalogRow> {
           'id', p.product_id,
           'name', p.product_name,
           'category', coalesce(c.category_name, 'Uncategorized'),
-          'description', coalesce(p.description, '')
+          'description', coalesce(p.description, ''),
+          'audience', to_jsonb(p)->>'audience'
         ) as obj
         from public.products p
         left join public.categories c on c.category_id = p.category_id
@@ -244,18 +559,67 @@ async function getCatalog(): Promise<CatalogRow> {
       ) x) as products,
       (select coalesce(json_agg(x.obj), '[]'::json) from (
         select json_build_object(
+          'id', s.size_id,
+          'name', s.size_name,
+          'system', s.size_system,
+          'sortOrder', s.sort_order
+        ) as obj
+        from public.sizes s
+        order by s.size_system, s.sort_order, s.size_name
+        limit 500
+      ) x) as "sizeOptions",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object('id', c.color_id, 'name', c.color_name) as obj
+        from public.colors c
+        order by c.color_name
+        limit 200
+      ) x) as colors,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', ps.product_size_id,
+          'productId', ps.product_id,
+          'size', s.size_name,
+          'sizeSystem', s.size_system,
+          'equivalents', coalesce((
+            select json_object_agg(eq.size_system, equivalent.size_name)
+            from public.product_size_equivalents eq
+            join public.sizes equivalent on equivalent.size_id = eq.size_id
+            where eq.product_size_id = ps.product_size_id
+          ), '{}'::json)
+        ) as obj
+        from public.product_sizes ps
+        join public.sizes s on s.size_id = ps.size_id
+        order by ps.product_id, s.size_system, s.sort_order, s.size_name
+      ) x) as "sizeGroups",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
           'id', vr.variant_id,
           'productId', vr.product_id,
+          'productSizeId', vr.product_size_id,
+          'sizeOptionId', vr.size_id,
           'sku', vr.sku,
-          'size', vr.size,
-          'color', vr.color,
+          'size', vr.size_name,
+          'sizeSystem', vr.size_system,
+          'color', vr.color_name,
+          'isActive', vr.is_active,
           'price', vr.price,
           'cost', vr.cost,
           'stock', vr.stock,
+          'reserved', vr.reserved,
           'reorderPoint', vr.reorder_point,
           'safetyStock', vr.safety_stock,
+          'canEditSizeColor', vr.can_edit_size_color,
           'recentSales', vr.recent_sales,
-          'inbound', vr.inbound
+          'inbound', vr.inbound,
+          'images', coalesce((
+            select json_agg(json_build_object(
+              'id', img.product_image_id,
+              'storagePath', img.storage_path,
+              'altText', img.alt_text
+            ) order by img.sort_order, img.product_image_id)
+            from public.product_images img
+            where img.variant_id = vr.variant_id
+          ), '[]'::json)
         ) as obj
         from variant_rows vr
       ) x) as variants
@@ -271,20 +635,50 @@ async function getCatalog(): Promise<CatalogRow> {
       name: item.name,
       category: item.category,
       description: item.description ?? '',
+      audience: item.audience ?? null,
+    })),
+    sizeOptions: (row?.sizeOptions ?? []).map((item) => ({
+      id: String(item.id),
+      name: item.name,
+      system: item.system,
+      sortOrder: toNumber(item.sortOrder),
+    })),
+    colors: (row?.colors ?? []).map((item) => ({
+      id: String(item.id),
+      name: item.name,
+    })),
+    sizeGroups: (row?.sizeGroups ?? []).map((item) => ({
+      id: String(item.id),
+      productId: String(item.productId),
+      size: item.size,
+      sizeSystem: item.sizeSystem,
+      equivalents: item.equivalents ?? {},
     })),
     variants: (row?.variants ?? []).map((item) => ({
       id: String(item.id),
       productId: String(item.productId),
+      productSizeId: String(item.productSizeId),
+      sizeOptionId: String(item.sizeOptionId),
       sku: item.sku,
       size: item.size,
+      sizeSystem: item.sizeSystem,
       color: item.color,
       price: toNumber(item.price),
       cost: toNumber(item.cost),
       stock: toNumber(item.stock),
+      reserved: toNumber(item.reserved),
       reorderPoint: toNumber(item.reorderPoint),
       safetyStock: toNumber(item.safetyStock),
       recentSales: toNumber(item.recentSales),
       inbound: toNumber(item.inbound),
+      isActive: item.isActive,
+      canEditSizeColor: item.canEditSizeColor,
+      images: (item.images ?? []).map((image) => ({
+        id: String(image.id),
+        url: imageStorage.getPublicUrl(image.storagePath).data.publicUrl,
+        altText: image.altText,
+        optimized: false,
+      })),
     })),
   }
 }
@@ -310,6 +704,14 @@ type ActivityRow = {
   }>
   totalStock: number | string
   dailyChanges: Array<{ day: string; net: number }>
+  salesAnalytics: Array<{
+    month: string
+    category: string
+    grossRevenue: number
+    returnedRevenue: number
+    netRevenue: number
+    salesCount: number
+  }>
 }
 
 const dayKey = (date: Date) =>
@@ -343,6 +745,7 @@ async function getActivity() {
       sales: ActivityRow['sales']
       totalStock: ActivityRow['totalStock']
       dailyChanges: ActivityRow['dailyChanges']
+      salesAnalytics: ActivityRow['salesAnalytics']
     }[]
   >`
     with txn as (
@@ -392,6 +795,44 @@ async function getActivity() {
       from public.inventory_transactions
       where transaction_date >= now() - interval '30 days'
       group by 1
+    ),
+    chart_sales as (
+      select
+        date_trunc('month', s.sale_date)::date as month,
+        coalesce(c.category_name, 'Uncategorized') as category,
+        s.sale_id,
+        si.quantity * si.unit_price as gross_revenue,
+        case
+          when lower(s.status) = 'returned' then si.quantity * si.unit_price
+          else least(
+            si.quantity,
+            greatest(coalesce((
+              select sum(t.quantity)
+              from public.inventory_transactions t
+              where t.transaction_type = 'RETURN'
+                and t.remarks like 'SALE_ITEM:' || si.sale_item_id || ' ::%'
+            ), 0), 0)
+          ) * si.unit_price
+        end as returned_revenue
+      from public.sales s
+      join public.sale_items si on si.sale_id = s.sale_id
+      join public.product_variants v on v.variant_id = si.variant_id
+      join public.products p on p.product_id = v.product_id
+      left join public.categories c on c.category_id = p.category_id
+      where s.sale_date >= date_trunc('month', now()) - interval '35 months'
+        and s.sale_date < date_trunc('month', now()) + interval '1 month'
+        and lower(s.status) not in ('cancelled', 'void', 'voided')
+    ),
+    chart_month_category as (
+      select
+        month,
+        category,
+        sum(gross_revenue) as gross_revenue,
+        sum(returned_revenue) as returned_revenue,
+        sum(gross_revenue - returned_revenue) as net_revenue,
+        count(distinct sale_id) as sales_count
+      from chart_sales
+      group by month, category
     )
     select
       (select coalesce(json_agg(x.obj), '[]'::json) from (
@@ -432,7 +873,19 @@ async function getActivity() {
         select json_build_object('day', to_char(d.day, 'YYYY-MM-DD'), 'net', d.net) as obj
         from daily d
         order by d.day
-      ) x) as "dailyChanges"
+      ) x) as "dailyChanges",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'month', to_char(c.month, 'YYYY-MM-DD'),
+          'category', c.category,
+          'grossRevenue', c.gross_revenue,
+          'returnedRevenue', c.returned_revenue,
+          'netRevenue', c.net_revenue,
+          'salesCount', c.sales_count
+        ) as obj
+        from chart_month_category c
+        order by c.month, c.category
+      ) x) as "salesAnalytics"
   `
   const row = rows[0]
   const totalStock = toNumber(row?.totalStock)
@@ -463,6 +916,14 @@ async function getActivity() {
       })),
     })),
     stockTimeline: buildStockTimeline(totalStock, row?.dailyChanges ?? []),
+    salesAnalytics: (row?.salesAnalytics ?? []).map((item) => ({
+      month: item.month,
+      category: item.category,
+      grossRevenue: toNumber(item.grossRevenue),
+      returnedRevenue: toNumber(item.returnedRevenue),
+      netRevenue: toNumber(item.netRevenue),
+      salesCount: toNumber(item.salesCount),
+    })),
   }
 }
 
@@ -470,10 +931,24 @@ type SupplyRow = {
   suppliers: Array<{
     id: string
     name: string
-    contact: string
+    contact: string | null
     phone: string
     leadTime: number
     status: string
+  }>
+  supplierProducts: Array<{
+    id: string
+    supplierId: string
+    isExclusive: boolean
+    variantId: string
+    productId: string
+    product: string
+    category: string
+    sku: string
+    size: string
+    color: string
+    supplierSku: string | null
+    unitCost: number
   }>
   purchaseOrders: Array<{
     id: string
@@ -509,6 +984,7 @@ type SupplyRow = {
 
 async function getSupplyChain(): Promise<{
   suppliers: SupplyRow['suppliers']
+  supplierProducts: SupplyRow['supplierProducts']
   purchaseOrders: Array<{
     id: string
     number: string
@@ -535,6 +1011,7 @@ async function getSupplyChain(): Promise<{
   const rows = await sql<
     {
       suppliers: SupplyRow['suppliers']
+      supplierProducts: SupplyRow['supplierProducts']
       purchaseOrders: SupplyRow['purchaseOrders']
       receipts: SupplyRow['receipts']
       users: SupplyRow['users']
@@ -576,7 +1053,7 @@ async function getSupplyChain(): Promise<{
         select json_build_object(
           'id', s.supplier_id,
           'name', s.supplier_name,
-          'contact', coalesce(s.contact_person, '—'),
+          'contact', s.contact_person,
           'phone', s.contact_details,
           'leadTime', s.lead_time_days,
           'status', s.status
@@ -585,6 +1062,27 @@ async function getSupplyChain(): Promise<{
         order by s.supplier_name
         limit 100
       ) x) as suppliers,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', sp.supplier_product_id,
+          'supplierId', sp.supplier_id,
+          'isExclusive', p.supplier_id = sp.supplier_id,
+          'variantId', v.variant_id,
+          'productId', p.product_id,
+          'product', p.product_name,
+          'category', coalesce(c.category_name, 'Uncategorized'),
+          'sku', v.sku,
+          'size', v.size,
+          'color', v.color,
+          'supplierSku', sp.supplier_sku,
+          'unitCost', sp.unit_cost
+        ) as obj
+        from public.supplier_products sp
+        join public.product_variants v on v.variant_id = sp.variant_id
+        join public.products p on p.product_id = v.product_id
+        left join public.categories c on c.category_id = p.category_id
+        order by sp.supplier_id, p.product_name, v.sku
+      ) x) as "supplierProducts",
       (select coalesce(json_agg(x.obj), '[]'::json) from (
         select json_build_object(
           'id', po.purchase_order_id,
@@ -643,6 +1141,20 @@ async function getSupplyChain(): Promise<{
       phone: item.phone,
       leadTime: toNumber(item.leadTime),
       status: item.status,
+    })),
+    supplierProducts: (row?.supplierProducts ?? []).map((item) => ({
+      id: String(item.id),
+      supplierId: String(item.supplierId),
+      isExclusive: Boolean(item.isExclusive),
+      variantId: String(item.variantId),
+      productId: String(item.productId),
+      product: item.product,
+      category: item.category,
+      sku: item.sku,
+      size: item.size,
+      color: item.color,
+      supplierSku: item.supplierSku ?? null,
+      unitCost: toNumber(item.unitCost),
     })),
     purchaseOrders: (row?.purchaseOrders ?? []).map((item) => {
       const items = (item.items ?? []).map((line) => ({

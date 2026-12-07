@@ -81,6 +81,7 @@ export function InventoryActionPanel({
     body: Record<string, unknown>,
     success: (result: OperationResult['result']) => string,
   ) {
+    if (pending) return
     setPending(true)
     setError('')
     try {
@@ -118,9 +119,7 @@ export function InventoryActionPanel({
 
   if (mode === 'delete-product') {
     const product = data.products.find((item) => item.id === productId)
-    const productVariants = data.variants.filter(
-      (variant) => variant.productId === product?.id,
-    )
+    const productVariants = data.variants.filter((variant) => variant.productId === product?.id)
     if (!['administrator', 'manager'].includes(role)) {
       return (
         <div className="empty-state">
@@ -255,7 +254,7 @@ export function InventoryActionPanel({
         >
           {data.products.map((product) => (
             <option key={product.id} value={product.id}>
-              {product.name} · {product.styleCode}
+              {product.name} · ID {product.styleCode}
             </option>
           ))}
         </select>

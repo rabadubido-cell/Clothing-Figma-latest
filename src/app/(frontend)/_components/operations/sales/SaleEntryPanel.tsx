@@ -71,6 +71,7 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
   }
 
   async function submit() {
+    if (pending) return
     setPending(true)
     setError('')
     try {

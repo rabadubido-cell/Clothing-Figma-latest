@@ -45,6 +45,7 @@ export function ReceiveItemsPanel({ onClose, onComplete, po, role }: Props) {
   const plannedUnits = planned.reduce((sum, item) => sum + quantities[item.id], 0)
 
   async function submit() {
+    if (pending) return
     setPending(true)
     setError('')
     try {

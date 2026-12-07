@@ -44,6 +44,7 @@ export function AdjustStockPanel({ data, onClose, onComplete, role }: Props) {
       : null
 
   async function submit() {
+    if (pending) return
     setPending(true)
     setError('')
     try {

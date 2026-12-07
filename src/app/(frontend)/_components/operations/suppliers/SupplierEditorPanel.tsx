@@ -1,0 +1,140 @@
+'use client'
+
+import { LoaderCircle, Plus, Save } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { useState } from 'react'
+import type { OperationsData } from '@/backend/operations/data'
+
+type Supplier = OperationsData['suppliers'][number]
+
+export function SupplierEditorPanel({
+  onClose,
+  onComplete,
+  supplier,
+}: {
+  onClose: () => void
+  onComplete: (message: string) => void
+  supplier?: Supplier
+}) {
+  const router = useRouter()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(formData: FormData) {
+    if (pending) return
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: supplier ? 'update-supplier' : 'create-supplier',
+          supplierId: supplier?.id,
+          name: formData.get('name'),
+          contactPerson: formData.get('contactPerson'),
+          contactDetails: formData.get('contactDetails'),
+          leadTimeDays: Number(formData.get('leadTimeDays')),
+          status: formData.get('status'),
+        }),
+      })
+      const result = (await response.json()) as {
+        error?: string
+        result?: { name?: string }
+      }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to save this supplier.')
+      onComplete(`${result.result?.name ?? 'Supplier'} ${supplier ? 'updated' : 'added'}.`)
+      router.refresh()
+      onClose()
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Unable to save this supplier.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <form action={submit} aria-busy={pending} className="space-y-5">
+      <div>
+        <h3 className="text-sm font-semibold text-slate-900">
+          {supplier ? 'Supplier details' : 'New supplier'}
+        </h3>
+        <p className="mt-1 text-sm leading-6 text-slate-500">
+          {supplier
+            ? 'Changes are saved to the supplier record.'
+            : 'Add a supplier record for purchasing and receiving.'}
+        </p>
+      </div>
+      <label>
+        <span className="form-label">Supplier name</span>
+        <input
+          className="field"
+          defaultValue={supplier?.name ?? ''}
+          maxLength={120}
+          name="name"
+          required
+        />
+      </label>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label>
+          <span className="form-label">Contact person</span>
+          <input
+            className="field"
+            defaultValue={supplier?.contact ?? ''}
+            maxLength={120}
+            name="contactPerson"
+          />
+        </label>
+        <label>
+          <span className="form-label">Lead time (days)</span>
+          <input
+            className="field"
+            defaultValue={supplier?.leadTime ?? 7}
+            min="0"
+            name="leadTimeDays"
+            required
+            type="number"
+          />
+        </label>
+      </div>
+      <label>
+        <span className="form-label">Contact details</span>
+        <input
+          className="field"
+          defaultValue={supplier?.phone ?? ''}
+          maxLength={200}
+          name="contactDetails"
+          placeholder="Phone or email"
+          required
+        />
+      </label>
+      <label>
+        <span className="form-label">Status</span>
+        <select className="field" defaultValue={supplier?.status ?? 'Active'} name="status">
+          <option value="Active">Active</option>
+          <option value="Inactive">Inactive</option>
+        </select>
+      </label>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="drawer-actions">
+        <button className="secondary-button" onClick={onClose} type="button">
+          Cancel
+        </button>
+        <button className="primary-button" disabled={pending} type="submit">
+          {pending ? (
+            <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
+          ) : supplier ? (
+            <Save aria-hidden="true" size={16} />
+          ) : (
+            <Plus aria-hidden="true" size={16} />
+          )}
+          {pending ? 'Saving…' : supplier ? 'Save supplier' : 'Add supplier'}
+        </button>
+      </div>
+    </form>
+  )
+}

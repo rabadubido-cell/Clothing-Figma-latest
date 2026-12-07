@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -8,24 +9,26 @@ import {
   BarChart3,
   Bell,
   Boxes,
-  Building2,
   Check,
   CheckCircle2,
-  ChevronDown,
   CircleDollarSign,
   ClipboardList,
   Factory,
   FileBarChart,
+  Image as ImageIcon,
   LayoutDashboard,
   Link2,
+  LoaderCircle,
   LogOut,
   Menu,
+  Moon,
   PackageCheck,
   PackageOpen,
   Plus,
   QrCode,
   Search,
   Send,
+  Sun,
   ShoppingBag,
   SlidersHorizontal,
   Trash2,
@@ -40,12 +43,18 @@ import { useRouter } from 'next/navigation'
 import type { OperationsData } from '@/backend/operations/data'
 import { InventoryActionPanel, type InventoryActionMode } from './inventory/InventoryActionPanel'
 import { ProductCatalogPanel } from './products/ProductCatalogPanel'
+import { ProductDetailsPanel } from './products/ProductDetailsPanel'
 import { AdjustStockPanel } from './inventory/AdjustStockPanel'
 import { SaleEntryPanel } from './sales/SaleEntryPanel'
 import { ReturnItemsPanel } from './sales/ReturnItemsPanel'
+import { CustomerOrdersView, CustomerReturnsView } from './sales/CustomerOrdersView'
 import { PurchaseOrderDraftPanel } from './purchase-orders/PurchaseOrderDraftPanel'
 import { ReceiveItemsPanel } from './purchase-orders/ReceiveItemsPanel'
 import { UserAccountPanel } from './users/UserAccountPanel'
+import { SupplierEditorPanel } from './suppliers/SupplierEditorPanel'
+import { SupplierCatalogPanel } from './suppliers/SupplierCatalogPanel'
+import { matchesCatalogProductQuery } from '@/domain/catalog/search'
+import { SalesPerformanceCharts } from './charts/SalesPerformanceCharts'
 
 const nav = [
   ['dashboard', 'Dashboard', LayoutDashboard],
@@ -179,7 +188,14 @@ type DrawerState =
       productId?: string
       variantId?: string
     }
-  | { type: 'catalog-form'; mode: 'product' | 'variant'; productId?: string }
+  | { type: 'product-details'; productId: string }
+  | {
+      type: 'catalog-form'
+      mode: 'product' | 'edit-product' | 'variants' | 'supplier-product'
+      productId?: string
+      supplierId?: string
+    }
+  | { type: 'supplier-form'; mode: 'create' | 'edit'; target?: OperationsData['suppliers'][number] }
   | { type: 'adjust-stock' }
   | {
       type: 'user-form'
@@ -200,9 +216,24 @@ export function OperationsApp({
   const router = useRouter()
   const [mobileNav, setMobileNav] = useState(false)
   const [query, setQuery] = useState('')
-  const [location, setLocation] = useState('All locations')
   const [drawer, setDrawer] = useState<DrawerState>(null)
   const [notice, setNotice] = useState('')
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [notificationPending, setNotificationPending] = useState('')
+  const notificationLockRef = useRef(false)
+  const [theme, setTheme] = useState<'dark' | 'light'>('light')
+  const [logoutPending, setLogoutPending] = useState(false)
+  const logoutPendingRef = useRef(false)
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem('threadline-theme') === 'dark') setTheme('dark')
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error
+      setNotice('Theme preference is unavailable in this browser session.')
+      window.setTimeout(() => setNotice(''), 3200)
+    }
+  }, [])
 
   const lowStock = data.variants.filter((item) => item.available <= item.reorderPoint)
   const totalUnits = data.variants.reduce((sum, item) => sum + item.stock, 0)
@@ -211,11 +242,55 @@ export function OperationsApp({
   const openPoUnits = data.purchaseOrders
     .filter((po) => !['received', 'rejected'].includes(po.status))
     .reduce((sum, po) => sum + po.items.reduce((acc, item) => acc + item.outstanding, 0), 0)
+  const unreadNotifications = data.notifications.filter((item) => !item.readAt).length
+
+  async function followNotification(notification: OperationsData['notifications'][number]) {
+    if (notificationLockRef.current) return
+    notificationLockRef.current = true
+    setNotificationPending(notification.id)
+    setNotificationsOpen(false)
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'mark-notification-read',
+          notificationId: notification.id,
+        }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to mark the notification as read.')
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Unable to mark the notification as read.')
+      window.setTimeout(() => setNotice(''), 4000)
+    } finally {
+      const entityId = encodeURIComponent(String(notification.entityId))
+      const destination =
+        notification.entityType === 'purchase_order'
+          ? `/admin/purchase-orders?orderId=${entityId}`
+          : notification.entityType === 'return'
+            ? `/admin/sales-returns?returnId=${entityId}#return-${entityId}`
+            : `/admin/sales-returns?orderId=${entityId}#customer-order-${entityId}`
+      router.push(destination)
+      notificationLockRef.current = false
+      setNotificationPending('')
+    }
+  }
 
   async function logout() {
-    await fetch('/api/app/logout', { method: 'POST' })
-    router.replace('/login')
-    router.refresh()
+    if (logoutPendingRef.current) return
+    logoutPendingRef.current = true
+    setLogoutPending(true)
+    try {
+      const response = await fetch('/api/app/logout', { method: 'POST' })
+      if (!response.ok) throw new Error('Unable to sign out. Please try again.')
+      router.replace('/admin/login')
+      router.refresh()
+    } catch (logoutError) {
+      setNotice(logoutError instanceof Error ? logoutError.message : 'Unable to sign out.')
+      logoutPendingRef.current = false
+      setLogoutPending(false)
+    }
   }
 
   const roleAllowed = (key: string) => {
@@ -257,14 +332,30 @@ export function OperationsApp({
     window.setTimeout(() => setNotice(''), 3200)
   }
 
+  function toggleTheme() {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark'
+    setTheme(nextTheme)
+    try {
+      window.localStorage.setItem('threadline-theme', nextTheme)
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error
+      showNotice('Theme changed for this session, but could not be saved.')
+    }
+  }
+
+  const detailProduct =
+    drawer?.type === 'product-details'
+      ? data.products.find((product) => product.id === drawer.productId)
+      : undefined
+
   return (
-    <div className="min-h-screen bg-[#f4f5f4] text-slate-950">
+    <div className="operations-shell min-h-screen" data-theme={theme}>
       <aside
         className={`sidebar ${mobileNav ? 'translate-x-0' : '-translate-x-full'} xl:translate-x-0`}
         data-app-sidebar
       >
         <div className="flex h-18 items-center justify-between px-5">
-          <Link className="flex items-center gap-3" href="/dashboard">
+          <Link className="flex items-center gap-3" href="/admin/dashboard">
             <span className="grid size-9 place-items-center rounded-[11px] bg-teal-300 font-bold text-slate-950">
               T
             </span>
@@ -287,7 +378,7 @@ export function OperationsApp({
             .map(([key, label, Icon]) => (
               <Link
                 className={`nav-link ${section === key ? 'nav-link-active' : ''}`}
-                href={`/${key}`}
+                href={`/admin/${key}`}
                 key={key}
                 onClick={() => setMobileNav(false)}
               >
@@ -313,11 +404,18 @@ export function OperationsApp({
               {roleLabels[user.role] ?? human(user.role)}
             </p>
             <button
+              aria-busy={logoutPending}
               className="mt-3 flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-sm text-slate-400 hover:bg-white/8 hover:text-white"
+              disabled={logoutPending}
               onClick={logout}
               type="button"
             >
-              <LogOut aria-hidden="true" size={16} /> Sign out
+              {logoutPending ? (
+                <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
+              ) : (
+                <LogOut aria-hidden="true" size={16} />
+              )}
+              {logoutPending ? 'Signing out…' : 'Sign out'}
             </button>
           </div>
         </div>
@@ -353,25 +451,76 @@ export function OperationsApp({
               onChange={(event) => setQuery(event.target.value)}
             />
             <kbd className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-400 xl:block">
-              ⌘ K
+              Ctrl/⌘ K
             </kbd>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <label className="location-select">
-              <Building2 aria-hidden="true" size={15} />
-              <span className="sr-only">Inventory location</span>
-              <select value={location} onChange={(event) => setLocation(event.target.value)}>
-                <option>All locations</option>
-                {data.locations.map((item) => (
-                  <option key={item.id}>{item.name}</option>
-                ))}
-              </select>
-              <ChevronDown aria-hidden="true" size={14} />
-            </label>
-            <button aria-label="Notifications, 3 unread" className="icon-button relative">
-              <Bell size={18} />
-              <span className="absolute right-2 top-2 size-2 rounded-full bg-amber-500 ring-2 ring-white" />
+            <button
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+              className="icon-button theme-toggle"
+              onClick={toggleTheme}
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+              type="button"
+            >
+              {theme === 'dark' ? (
+                <Sun aria-hidden="true" size={17} />
+              ) : (
+                <Moon aria-hidden="true" size={17} />
+              )}
+              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
+            <div className="relative">
+              <button
+                aria-expanded={notificationsOpen}
+                aria-label={`Notifications, ${unreadNotifications} unread`}
+                className="icon-button relative"
+                onClick={() => setNotificationsOpen((open) => !open)}
+                type="button"
+              >
+                <Bell aria-hidden="true" size={18} />
+                {unreadNotifications > 0 && (
+                  <span className="notification-count">
+                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                  </span>
+                )}
+              </button>
+              {notificationsOpen && (
+                <section aria-label="Notifications" className="notification-popover">
+                  <header>
+                    <strong>Notifications</strong>
+                    <span>{unreadNotifications} unread</span>
+                  </header>
+                  {data.notifications.length ? (
+                    <div className="notification-list">
+                      {data.notifications.map((notification) => (
+                        <button
+                          aria-label={`${notification.readAt ? 'Read' : 'Unread'}: ${notification.title}. ${notification.message}`}
+                          className="notification-item"
+                          data-read={Boolean(notification.readAt)}
+                          disabled={Boolean(notificationPending)}
+                          key={notification.id}
+                          onClick={() => void followNotification(notification)}
+                          type="button"
+                        >
+                          <span>{notification.title}</span>
+                          <span>{notification.message}</span>
+                          <time dateTime={notification.createdAt}>
+                            {formatDate(notification.createdAt)}
+                          </time>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="notification-empty">No order or purchasing updates yet.</p>
+                  )}
+                  {notificationPending && (
+                    <p className="notification-pending" role="status">
+                      Opening update…
+                    </p>
+                  )}
+                </section>
+              )}
+            </div>
             <button aria-label="Open user menu" className="user-avatar">
               {user.name
                 .split(' ')
@@ -387,10 +536,6 @@ export function OperationsApp({
             <div>
               <div className="flex items-center gap-2 text-xs font-medium text-teal-700">
                 <span>{formatDate(new Date().toISOString())}</span>
-                <span aria-hidden="true" className="text-slate-300">
-                  /
-                </span>
-                <span>{location}</span>
               </div>
               <h1 className="mt-2 text-balance text-[30px] font-semibold leading-tight tracking-[-0.035em] text-slate-950 sm:text-[34px]">
                 {titles[section]?.[0] ?? 'Operations'}
@@ -414,26 +559,18 @@ export function OperationsApp({
           )}
           {section === 'products' && (
             <ProductsView
+              activeProductId={drawer?.type === 'product-details' ? drawer.productId : undefined}
               data={data}
               query={query}
               role={user.role}
-              onDelete={(productId) =>
-                setDrawer({ type: 'inventory-action', mode: 'delete-product', productId })
-              }
+              onQueryChange={setQuery}
               onAddProduct={() => setDrawer({ type: 'catalog-form', mode: 'product' })}
-              onAddVariant={(productId) =>
-                setDrawer({ type: 'catalog-form', mode: 'variant', productId })
-              }
-              onReplenish={(sku) => setDrawer({ type: 'po-draft', sku })}
-              onStockIn={(productId, variantId) =>
-                setDrawer({ type: 'inventory-action', mode: 'stock-in', productId, variantId })
-              }
+              onOpenProduct={(productId) => setDrawer({ type: 'product-details', productId })}
             />
           )}
           {section === 'inventory' && (
             <InventoryView
               data={data}
-              location={location}
               onAdjustStock={() => setDrawer({ type: 'adjust-stock' })}
               onQrStockIn={() => setDrawer({ type: 'inventory-action', mode: 'qr-stock-in' })}
               role={user.role}
@@ -444,13 +581,32 @@ export function OperationsApp({
           {section === 'warehouses' && <WarehousesView data={data} />}
           */}
           {section === 'sales-returns' && (
-            <SalesReturnsView
+            <div className="space-y-6">
+              <CustomerOrdersView
+                orders={data.customerOrders}
+                role={user.role}
+                variants={data.variants}
+              />
+              <CustomerReturnsView returns={data.customerReturns} role={user.role} />
+              <SalesReturnsView
+                data={data}
+                onRecordSale={() => setDrawer({ type: 'sale-entry' })}
+                onReturn={(reference) => setDrawer({ type: 'return', reference })}
+              />
+            </div>
+          )}
+          {section === 'suppliers' && (
+            <SuppliersView
               data={data}
-              onRecordSale={() => setDrawer({ type: 'sale-entry' })}
-              onReturn={(reference) => setDrawer({ type: 'return', reference })}
+              onCreate={() => setDrawer({ type: 'supplier-form', mode: 'create' })}
+              onCreateProduct={(supplierId) =>
+                setDrawer({ type: 'catalog-form', mode: 'supplier-product', supplierId })
+              }
+              onEdit={(target) => setDrawer({ type: 'supplier-form', mode: 'edit', target })}
+              onNotice={showNotice}
+              role={user.role}
             />
           )}
-          {section === 'suppliers' && <SuppliersView data={data} />}
           {section === 'purchase-orders' && (
             <PurchaseOrdersView
               data={data}
@@ -577,15 +733,57 @@ export function OperationsApp({
           />
         </Drawer>
       )}
+      {drawer?.type === 'product-details' && (
+        <Drawer
+          onClose={() => setDrawer(null)}
+          subtitle={
+            detailProduct
+              ? `ID ${detailProduct.styleCode} · ${detailProduct.category}`
+              : 'Product details'
+          }
+          title={detailProduct?.name ?? 'Product details'}
+        >
+          <ProductDetailsPanel
+            data={data}
+            onAddVariants={(productId) =>
+              setDrawer({ type: 'catalog-form', mode: 'variants', productId })
+            }
+            onDelete={(productId) =>
+              setDrawer({ type: 'inventory-action', mode: 'delete-product', productId })
+            }
+            onEdit={(productId) =>
+              setDrawer({ type: 'catalog-form', mode: 'edit-product', productId })
+            }
+            onReplenish={(sku) => setDrawer({ type: 'po-draft', sku })}
+            onStockIn={(productId, variantId) =>
+              setDrawer({ type: 'inventory-action', mode: 'stock-in', productId, variantId })
+            }
+            productId={drawer.productId}
+            role={user.role}
+          />
+        </Drawer>
+      )}
       {drawer?.type === 'catalog-form' && (
         <Drawer
           onClose={() => setDrawer(null)}
           subtitle={
             drawer.mode === 'product'
-              ? 'Create a clothing style, then add its size and color variants'
-              : 'Create one size and color SKU with an independent stock balance'
+              ? 'Create a product, then add size groups and color SKUs'
+              : drawer.mode === 'edit-product'
+                ? 'Edit catalog metadata only; stock and variant history stay unchanged'
+                : drawer.mode === 'supplier-product'
+                  ? 'Create a product and its supplier-owned variants together'
+                  : 'Add multiple size and color SKUs with their own stock balances'
           }
-          title={drawer.mode === 'product' ? 'Add product' : 'Add variant'}
+          title={
+            drawer.mode === 'product'
+              ? 'Add product'
+              : drawer.mode === 'edit-product'
+                ? 'Edit product details'
+                : drawer.mode === 'supplier-product'
+                  ? 'Create product from supplier'
+                  : 'Add variants'
+          }
         >
           <ProductCatalogPanel
             data={data}
@@ -593,6 +791,25 @@ export function OperationsApp({
             onClose={() => setDrawer(null)}
             onComplete={showNotice}
             productId={drawer.productId}
+            supplierId={drawer.supplierId}
+          />
+        </Drawer>
+      )}
+      {drawer?.type === 'supplier-form' && (
+        <Drawer
+          compact
+          onClose={() => setDrawer(null)}
+          subtitle={
+            drawer.mode === 'create'
+              ? 'Add a database-backed supplier record'
+              : 'Update the supplier record used by purchasing'
+          }
+          title={drawer.mode === 'create' ? 'Add supplier' : 'Edit supplier'}
+        >
+          <SupplierEditorPanel
+            onClose={() => setDrawer(null)}
+            onComplete={showNotice}
+            supplier={drawer.target}
           />
         </Drawer>
       )}
@@ -690,7 +907,12 @@ function Dashboard({
           detail={`${brokenRuns} ${brokenRuns === 1 ? 'style requires' : 'styles require'} action`}
           alert
         />
-        <Metric label="Broken size runs" value={brokenRuns} detail={`${lowStock.length} variants low`} alert />
+        <Metric
+          label="Broken size runs"
+          value={brokenRuns}
+          detail={`${lowStock.length} variants low`}
+          alert
+        />
         <Metric
           label="Open purchase orders"
           value={openOrders.length}
@@ -711,30 +933,21 @@ function Dashboard({
       <div className="grid gap-6 xl:grid-cols-[1.42fr_.58fr]">
         <section className="surface">
           <SectionHeading
-            action={<Link href="/inventory">View all inventory</Link>}
+            action={<Link href="/admin/inventory">View all inventory</Link>}
             subtitle="Live balances from the inventory table"
             title="Inventory health"
           />
           <div className="grid gap-6 px-5 pb-5 md:grid-cols-[1.5fr_.75fr]">
             <div className="chart-shell">
-              <div className="chart-grid" />
               <StockTimelineChart timeline={data.stockTimeline} />
-              <div className="chart-axis">
-                <span>{formatDate(data.stockTimeline[0]?.date ?? null)}</span>
-                <span>Today</span>
-              </div>
             </div>
             <div className="space-y-3 self-center">
-              <ChartLegend
-                color="bg-teal-600"
-                label="On hand"
-                value={totalUnits}
-              />
+              <ChartLegend color="bg-teal-600" label="On hand" value={totalUnits} />
               <ChartLegend color="bg-sky-400" label="Inbound" value={inboundUnits} />
               <ChartLegend color="bg-amber-400" label="Reserved" value={reservedUnits} />
               <div className="mt-5 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
-                The line tracks total units on hand across the last 30 days, reconstructed from
-                the inventory ledger.
+                The line tracks total units on hand across the last 30 days, reconstructed from the
+                inventory ledger.
               </div>
             </div>
           </div>
@@ -744,11 +957,7 @@ function Dashboard({
           {channelMix.length ? (
             <div className="space-y-5 px-5 pb-5">
               <div className="pie-wrap">
-                <svg
-                  aria-label="Sales mix by channel"
-                  role="img"
-                  viewBox="0 0 120 120"
-                >
+                <svg aria-label="Sales mix by channel" role="img" viewBox="0 0 120 120">
                   {(() => {
                     const radius = 44
                     const circumference = 2 * Math.PI * radius
@@ -803,6 +1012,8 @@ function Dashboard({
           )}
         </section>
       </div>
+
+      <SalesPerformanceCharts data={data.salesAnalytics} />
 
       <div className="grid gap-6 xl:grid-cols-[1.15fr_.85fr]">
         <section className="surface">
@@ -866,7 +1077,7 @@ function Dashboard({
           empty="No movements yet"
           rows={data.transactions.slice(0, 5).map((item) => ({
             title: `${item.sku} · ${human(item.type)}`,
-            detail: `${item.location} · ${item.reference || item.reason}`,
+            detail: item.reference || item.reason || 'No reference recorded',
             end: `${item.quantity > 0 ? '+' : ''}${item.quantity}`,
           }))}
           subtitle="Latest inventory-changing events"
@@ -874,13 +1085,11 @@ function Dashboard({
         />
         <DataList
           empty="No integrations configured"
-          rows={data.integrations
-            .slice(0, 5)
-            .map((integration) => ({
-              title: integration.name,
-              detail: integration.result,
-              node: <Status value={integration.status} />,
-            }))}
+          rows={data.integrations.slice(0, 5).map((integration) => ({
+            title: integration.name,
+            detail: integration.result,
+            node: <Status value={integration.status} />,
+          }))}
           subtitle="Connect external services later"
           title="Integration status"
         />
@@ -893,325 +1102,277 @@ function ProductsView({
   data,
   query,
   role,
-  onDelete,
+  activeProductId,
+  onQueryChange,
   onAddProduct,
-  onAddVariant,
-  onReplenish,
-  onStockIn,
+  onOpenProduct,
 }: {
   data: OperationsData
   query: string
   role: string
-  onDelete: (productId: string) => void
+  activeProductId?: string
+  onQueryChange: (query: string) => void
   onAddProduct: () => void
-  onAddVariant: (productId: string) => void
-  onReplenish: (sku: string) => void
-  onStockIn: (productId: string, variantId: string) => void
+  onOpenProduct: (productId: string) => void
 }) {
-  const canDelete = ['administrator', 'manager'].includes(role)
-  const canStockIn = ['administrator', 'inventory', 'manager', 'production'].includes(role)
   const canCreate = ['administrator', 'inventory', 'manager'].includes(role)
-  const filtered = data.products.filter((product) =>
-    `${product.name} ${product.styleCode} ${product.category}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
-  )
-  const [selectedID, setSelectedID] = useState(filtered[0]?.id ?? '')
-  const selected = data.products.find((product) => product.id === selectedID) ?? filtered[0]
-  const variants = data.variants.filter((variant) => variant.productId === selected?.id)
+  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [stockFilter, setStockFilter] = useState('all')
+  const filtered = data.products.filter((product) => {
+    const variants = data.variants.filter((variant) => variant.productId === product.id)
+    if (!matchesCatalogProductQuery(product, variants, query)) return false
+    if (categoryFilter !== 'all' && product.category !== categoryFilter) return false
 
-  const selectProduct = (productId: string) => {
-    setSelectedID(productId)
-    window.setTimeout(() => {
-      document.getElementById('product-detail')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      })
-    }, 0)
-  }
+    const outOfStock = variants.length > 0 && variants.every((variant) => variant.available <= 0)
+    const needsAttention = variants.some((variant) => variant.available <= variant.reorderPoint)
+    if (stockFilter === 'needs-attention' && !needsAttention) return false
+    if (stockFilter === 'out-of-stock' && !outOfStock) return false
+    if (stockFilter === 'no-variants' && variants.length > 0) return false
+    return true
+  })
 
   if (!data.products.length) {
     return (
-      <section className="surface">
+      <section className="catalog-shell">
         <Empty
           body="Create a product style and its size and color variants to start the catalog."
-          title="No products yet"
+          title="No styles yet"
+          action={
+            canCreate ? (
+              <button className="primary-button" onClick={onAddProduct} type="button">
+                <Plus aria-hidden="true" size={15} /> Add product
+              </button>
+            ) : undefined
+          }
         />
       </section>
     )
   }
 
   return (
-    <div className="products-showcase space-y-6">
-      <section className="surface">
-        <div className="product-showcase-toolbar">
-          <div>
-            <p className="text-sm font-semibold text-slate-950">Product catalog</p>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              {filtered.length} {filtered.length === 1 ? 'style' : 'styles'} · select a card
-              to inspect its variants
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {canCreate && (
-              <button className="primary-button" onClick={onAddProduct} type="button">
-                <Plus size={15} /> Add product
-              </button>
-            )}
-          </div>
+    <section className="catalog-shell">
+      <div className="catalog-toolbar">
+        <div>
+          <h2>Style catalog</h2>
+          <p>
+            {filtered.length} of {data.products.length} styles · search by style, SKU, color, or
+            size
+          </p>
         </div>
+        <div className="catalog-controls">
+          <label className="catalog-mobile-search">
+            <span className="sr-only">Search styles, SKUs, colors, or sizes</span>
+            <Search aria-hidden="true" size={16} />
+            <input
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="Search styles, SKUs, colors, sizes"
+              type="search"
+              value={query}
+            />
+          </label>
+          <label>
+            <span className="sr-only">Filter by category</span>
+            <select
+              aria-label="Filter by category"
+              className="catalog-filter"
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              value={categoryFilter}
+            >
+              <option value="all">All categories</option>
+              {data.categories.map((category) => (
+                <option key={category.id} value={category.name}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filter by stock status</span>
+            <select
+              aria-label="Filter by stock status"
+              className="catalog-filter"
+              onChange={(event) => setStockFilter(event.target.value)}
+              value={stockFilter}
+            >
+              <option value="all">All stock states</option>
+              <option value="needs-attention">Needs attention</option>
+              <option value="out-of-stock">Out of stock</option>
+              <option value="no-variants">No variants</option>
+            </select>
+          </label>
+          {canCreate && (
+            <button className="primary-button" onClick={onAddProduct} type="button">
+              <Plus aria-hidden="true" size={15} /> Add product
+            </button>
+          )}
+        </div>
+      </div>
 
-        {filtered.length ? (
-          <div className="product-card-grid">
-            {filtered.map((product) => {
-              const productVariants = data.variants.filter(
-                (variant) => variant.productId === product.id,
-              )
-              const lowCount = productVariants.filter(
-                (variant) => variant.available <= variant.reorderPoint,
-              ).length
-              const available = productVariants.reduce((sum, variant) => sum + variant.available, 0)
-              const sizes = [...new Set(productVariants.map((variant) => variant.size))]
-              return (
+      {filtered.length ? (
+        <div className="catalog-card-grid">
+          {filtered.map((product, index) => {
+            const productVariants = data.variants.filter(
+              (variant) => variant.productId === product.id,
+            )
+            const activeVariants = productVariants.filter((variant) => variant.isActive)
+            const thumbnail =
+              activeVariants.find((variant) => variant.images.length)?.images[0] ??
+              productVariants.find((variant) => variant.images.length)?.images[0]
+            const lowCount = activeVariants.filter(
+              (variant) => variant.available <= variant.reorderPoint,
+            ).length
+            const available = activeVariants.reduce(
+              (total, variant) => total + variant.available,
+              0,
+            )
+            const sizes = [...new Set(activeVariants.map((variant) => variant.size))]
+            const colors = [...new Set(activeVariants.map((variant) => variant.color))]
+            const outOfStock =
+              activeVariants.length > 0 && activeVariants.every((variant) => variant.available <= 0)
+            const level = !activeVariants.length
+              ? 'none'
+              : outOfStock
+                ? 'out'
+                : lowCount
+                  ? 'low'
+                  : 'healthy'
+            const stockLabel =
+              level === 'none'
+                ? productVariants.length
+                  ? 'No active variants'
+                  : 'No variants'
+                : level === 'out'
+                  ? 'Out of stock'
+                  : level === 'low'
+                    ? `${lowCount} low`
+                    : 'Healthy'
+            const needle = query.trim().toLowerCase()
+            const matchingVariant = needle
+              ? productVariants.find((variant) =>
+                  `${variant.sku} ${variant.color} ${variant.size}`.toLowerCase().includes(needle),
+                )
+              : undefined
+
+            return (
+              <article
+                className="catalog-card"
+                data-active={activeProductId === product.id}
+                data-level={level}
+                key={product.id}
+              >
                 <button
-                  aria-pressed={selected?.id === product.id}
-                  className={`product-card group ${selected?.id === product.id ? 'product-card-selected' : ''}`}
-                  key={product.id}
-                  onClick={() => selectProduct(product.id)}
+                  aria-haspopup="dialog"
+                  aria-label={`View details for ${product.name}`}
+                  className="catalog-card-trigger"
+                  onClick={() => onOpenProduct(product.id)}
                   type="button"
                 >
-                  <span className="product-card-media">
-                    <span className="product-card-placeholder">
-                      <span>{product.name.slice(0, 2).toUpperCase()}</span>
-                      <small>{product.category}</small>
-                    </span>
-                    <span className="product-card-status">
-                      <Status value={lowCount ? `${lowCount} low stock` : 'Healthy'} />
-                    </span>
-                  </span>
-                  <span className="product-card-body">
-                    <span className="flex items-start justify-between gap-3">
-                      <span className="min-w-0 text-left">
-                        <strong>{product.name}</strong>
-                        <small>
-                          {product.styleCode} · {product.category}
-                        </small>
-                      </span>
-                      <ArrowRight className="shrink-0 text-slate-300" size={17} />
-                    </span>
-                    <span className="product-card-stats">
-                      <span>
-                        <b>{productVariants.length}</b>
-                        <small>Variants</small>
-                      </span>
-                      <span>
-                        <b>{available}</b>
-                        <small>Available</small>
-                      </span>
-                    </span>
-                    <span className="product-size-chips">
-                      {sizes.length ? (
-                        sizes.map((size) => <i key={size}>{size}</i>)
+                  <span aria-hidden="true" className="catalog-card-image-column">
+                    <span className="catalog-card-image-slot">
+                      {thumbnail ? (
+                        <Image
+                          alt=""
+                          fill
+                          loading={index === 0 ? 'eager' : 'lazy'}
+                          sizes="72px"
+                          src={thumbnail.url}
+                          unoptimized={!thumbnail.optimized}
+                        />
                       ) : (
-                        <small>No sizes configured</small>
+                        <ImageIcon size={18} />
                       )}
                     </span>
                   </span>
-                </button>
-              )
-            })}
-          </div>
-        ) : (
-          <Empty
-            body="Try a different search in the top navigation."
-            title="No matching products"
-          />
-        )}
-      </section>
-
-      {selected && (
-        <div className="product-detail space-y-6" id="product-detail">
-          <section className="product-detail-hero surface">
-            <div className="product-detail-heading">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-teal-700">
-                    {selected.styleCode}
-                  </p>
-                  <Status value={selected.status} />
-                </div>
-                <h2>{selected.name}</h2>
-                <p>{selected.category}</p>
-              </div>
-              <div className="product-detail-actions">
-                {canCreate && (
-                  <button
-                    className="primary-button"
-                    onClick={() => onAddVariant(selected.id)}
-                    type="button"
-                  >
-                    <Plus size={15} /> Add variant
-                  </button>
-                )}
-                {canDelete && (
-                  <button
-                    className="secondary-button text-red-700"
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Permanently delete ${selected.name}? This only succeeds when the product has no variants.`,
-                        )
-                      ) {
-                        onDelete(selected.id)
-                      }
-                    }}
-                    type="button"
-                  >
-                    <Trash2 size={15} /> Delete
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="product-detail-overview">
-              <div className="product-status-panel flex-1">
-                <div>
-                  <p className="product-eyebrow">Product status</p>
-                  <h3>Inventory by variant</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-500">
-                    {selected.description ||
-                      'Track every size and color independently. Stock changes are recorded against one SKU at a time.'}
-                  </p>
-                </div>
-                <div className="product-summary-stats">
-                  <div>
-                    <span>Variants</span>
-                    <strong>{variants.length}</strong>
-                  </div>
-                  <div>
-                    <span>On hand</span>
-                    <strong>{variants.reduce((sum, variant) => sum + variant.stock, 0)}</strong>
-                  </div>
-                  <div>
-                    <span>Available</span>
-                    <strong>{variants.reduce((sum, variant) => sum + variant.available, 0)}</strong>
-                  </div>
-                  <div>
-                    <span>Low stock</span>
-                    <strong>
-                      {
-                        variants.filter((variant) => variant.available <= variant.reorderPoint)
-                          .length
-                      }
-                    </strong>
-                  </div>
-                </div>
-                <div className="rounded-xl bg-teal-50 p-4 text-sm leading-6 text-teal-900">
-                  <strong className="block">Variant stock stays separate</strong>
-                  <span className="mt-1 block text-teal-800">
-                    Adding stock to one size or color never changes another variant.
+                  <span className="catalog-card-content">
+                    <span className="catalog-card-meta">
+                      <span>ID {product.styleCode}</span>
+                      <span className="catalog-state" data-level={level}>
+                        {stockLabel}
+                      </span>
+                    </span>
+                    <span className="catalog-card-title">
+                      <strong>{product.name}</strong>
+                      <ArrowRight aria-hidden="true" size={17} />
+                    </span>
+                    <span className="catalog-card-category">{product.category}</span>
+                    <span className="catalog-card-tags" aria-label="Variant colors and sizes">
+                      {colors.length ? (
+                        colors.slice(0, 3).map((color) => (
+                          <span className="catalog-tag" key={color}>
+                            {color}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="catalog-tag catalog-tag-muted">No colors</span>
+                      )}
+                      {sizes.slice(0, 4).map((size) => (
+                        <span className="catalog-tag catalog-size-tag" key={size}>
+                          {size}
+                        </span>
+                      ))}
+                      {sizes.length > 4 && (
+                        <span className="catalog-tag catalog-tag-muted">+{sizes.length - 4}</span>
+                      )}
+                    </span>
+                    <span className="catalog-card-stats">
+                      <span>
+                        <small>Variants</small>
+                        <strong>{productVariants.length}</strong>
+                      </span>
+                      <span>
+                        <small>Available</small>
+                        <strong className="tabular">{available}</strong>
+                      </span>
+                    </span>
+                    <span className="catalog-card-stock">
+                      <span className="stock-register" data-level={level}>
+                        <span aria-hidden="true" className="stock-register-line" />
+                        <span>{stockLabel}</span>
+                      </span>
+                      <span className="catalog-card-count">{productVariants.length} SKUs</span>
+                    </span>
+                    {matchingVariant && (
+                      <span className="catalog-search-match">
+                        Match: {matchingVariant.color} · {matchingVariant.size} ·{' '}
+                        {matchingVariant.sku}
+                      </span>
+                    )}
                   </span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="surface">
-            <SectionHeading
-              action={
-                <span className="text-xs font-medium text-slate-500">{variants.length} SKUs</span>
-              }
-              subtitle="Each size and color has its own stock balance and replenishment action"
-              title="Variants & size inventory"
-            />
-            {variants.length ? (
-              <div className="variant-card-grid">
-                {variants.map((variant) => {
-                  const low = variant.available <= variant.reorderPoint
-                  return (
-                    <article className="variant-stock-card" key={variant.id}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-slate-500">
-                            {variant.sku}
-                          </p>
-                          <h3>
-                            {variant.color} · Size {variant.size}
-                          </h3>
-                        </div>
-                        <Status value={low ? 'Low stock' : 'Healthy'} />
-                      </div>
-                      <div className="variant-balance">
-                        <span>On hand</span>
-                        <strong>{variant.stock}</strong>
-                        <small>units for this variant only</small>
-                      </div>
-                      <div className="variant-stock-grid">
-                        <div>
-                          <span>Reserved</span>
-                          <strong>{variant.reserved}</strong>
-                        </div>
-                        <div>
-                          <span>Available</span>
-                          <strong className={low ? 'text-amber-700' : ''}>
-                            {variant.available}
-                          </strong>
-                        </div>
-                        <div>
-                          <span>Inbound</span>
-                          <strong>{variant.inbound}</strong>
-                        </div>
-                        <div>
-                          <span>Reorder at</span>
-                          <strong>{variant.reorderPoint}</strong>
-                        </div>
-                      </div>
-                      <div className="variant-card-actions">
-                        {canStockIn && (
-                          <button
-                            className="primary-button justify-center"
-                            onClick={() => onStockIn(selected.id, variant.id)}
-                            type="button"
-                          >
-                            <PackageCheck size={15} /> Add stock
-                          </button>
-                        )}
-                        {low && (
-                          <button
-                            className="secondary-button justify-center"
-                            onClick={() => onReplenish(variant.sku)}
-                            type="button"
-                          >
-                            <ClipboardList size={15} /> Replenish
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-            ) : (
-              <Empty
-                body="Add size and color variants before receiving stock."
-                title="No variants configured"
-              />
-            )}
-          </section>
+                </button>
+              </article>
+            )
+          })}
         </div>
+      ) : (
+        <Empty
+          action={
+            <button
+              className="secondary-button"
+              onClick={() => {
+                onQueryChange('')
+                setCategoryFilter('all')
+                setStockFilter('all')
+              }}
+              type="button"
+            >
+              Clear search and filters
+            </button>
+          }
+          body="Try another style, SKU, color, size, category, or stock state."
+          title="No matching styles"
+        />
       )}
-    </div>
+    </section>
   )
 }
 
 function InventoryView({
   data,
-  location,
   onAdjustStock,
   onQrStockIn,
   role,
 }: {
   data: OperationsData
-  location: string
   onAdjustStock: () => void
   onQrStockIn: () => void
   role: string
@@ -1252,7 +1413,6 @@ function InventoryView({
       low: lines.filter((item) => item.available <= item.reorderPoint).length,
     }
   })
-  void location
   return (
     <div className="space-y-6">
       <section className="surface">
@@ -1370,12 +1530,11 @@ function InventoryView({
           title="Stock movement history"
         />
         <Table
-          columns={['Date', 'Variant', 'Event', 'Location', 'Reference', 'Change', 'Balance']}
+          columns={['Date', 'Variant', 'Event', 'Reference', 'Change', 'Balance']}
           rows={data.transactions.map((item) => [
             formatDate(item.date),
             <strong key="sku">{item.sku}</strong>,
             <Status key="type" value={item.type} />,
-            item.destination ? `${item.location} → ${item.destination}` : item.location,
             item.reference,
             <strong className={item.quantity > 0 ? 'text-emerald-700' : 'text-red-700'} key="qty">
               {item.quantity > 0 ? '+' : ''}
@@ -1438,10 +1597,7 @@ function WarehousesView({ data }: { data: OperationsData }) {
   return (
     <div className="space-y-6">
       <section className="surface">
-        <SectionHeading
-          subtitle="Internal, partner, and returns locations"
-          title="Locations"
-        />
+        <SectionHeading subtitle="Internal, partner, and returns locations" title="Locations" />
         <Empty
           title="No locations configured yet"
           body="Location and transfer tables are not part of the current database schema. Stock is tracked in a single warehouse."
@@ -1490,11 +1646,7 @@ function SalesReturnsView({
     <div className="space-y-6">
       <section className="surface">
         <Toolbar>
-          <Segmented
-            options={['All sales']}
-            value="All sales"
-            onChange={() => {}}
-          />
+          <Segmented options={['All sales']} value="All sales" onChange={() => {}} />
           <button className="primary-button" onClick={onRecordSale}>
             <Plus size={15} /> Record sale
           </button>
@@ -1555,56 +1707,186 @@ function SalesReturnsView({
   )
 }
 
-function SuppliersView({ data }: { data: OperationsData }) {
+function SuppliersView({
+  data,
+  onCreate,
+  onCreateProduct,
+  onEdit,
+  onNotice,
+  role,
+}: {
+  data: OperationsData
+  onCreate: () => void
+  onCreateProduct: (supplierId: string) => void
+  onEdit: (supplier: OperationsData['suppliers'][number]) => void
+  onNotice: (message: string) => void
+  role: string
+}) {
+  const router = useRouter()
   const [selectedID, setSelectedID] = useState(data.suppliers[0]?.id ?? '')
+  const [pendingSupplierId, setPendingSupplierId] = useState('')
+  const [error, setError] = useState('')
+  const selected = data.suppliers.find((item) => item.id === selectedID) ?? data.suppliers[0]
+  const canManage = ['administrator', 'procurement', 'manager'].includes(role)
+  const canDelete = ['administrator', 'manager'].includes(role)
+
+  async function runAction(supplier: OperationsData['suppliers'][number], body: object) {
+    if (pendingSupplierId) return
+    setPendingSupplierId(supplier.id)
+    setError('')
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to update this supplier.')
+      onNotice(
+        `${supplier.name} ${body && 'status' in body ? `marked ${String(body.status).toLowerCase()}` : 'deleted'}.`,
+      )
+      router.refresh()
+    } catch (actionError) {
+      setError(
+        actionError instanceof Error ? actionError.message : 'Unable to update this supplier.',
+      )
+    } finally {
+      setPendingSupplierId('')
+    }
+  }
+
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
-      <section className="surface">
-        <SectionHeading
-          subtitle="Contacts, lead times, MOQs, and supplied variants"
-          title="Supplier directory"
+    <div className="space-y-6">
+      <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
+        <section className="surface">
+          <SectionHeading
+            subtitle="Supplier records stored in the purchasing database"
+            title="Supplier directory"
+          />
+          <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5 py-3">
+            <p className="text-sm text-slate-500">{data.suppliers.length} suppliers</p>
+            {canManage && (
+              <button className="secondary-button" onClick={onCreate} type="button">
+                <Plus aria-hidden="true" size={15} />
+                Add supplier
+              </button>
+            )}
+          </div>
+          {error && (
+            <p className="form-error mx-5" role="alert">
+              {error}
+            </p>
+          )}
+          <Table
+            columns={[
+              'Supplier',
+              'Contact person',
+              'Contact details',
+              'Lead time',
+              'Open POs',
+              'Status',
+              ...(canManage ? ['Actions'] : []),
+            ]}
+            rows={data.suppliers.map((supplier) => [
+              <button
+                aria-current={supplier.id === selected?.id ? 'true' : undefined}
+                className={`text-left ${supplier.id === selected?.id ? 'text-teal-700' : ''}`}
+                key="supplier"
+                onClick={() => setSelectedID(supplier.id)}
+                type="button"
+              >
+                <strong>{supplier.name}</strong>
+              </button>,
+              supplier.contact ?? '—',
+              supplier.phone,
+              `${supplier.leadTime} days`,
+              data.purchaseOrders.filter(
+                (po) =>
+                  po.supplier === supplier.name && !['received', 'rejected'].includes(po.status),
+              ).length,
+              <Status key="status" value={supplier.status} />,
+              ...(canManage
+                ? [
+                    <div className="flex flex-wrap gap-2" key="actions">
+                      <button
+                        className="text-action text-xs font-medium"
+                        disabled={pendingSupplierId === supplier.id}
+                        onClick={() => onEdit(supplier)}
+                        type="button"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className="text-action text-xs font-medium"
+                        disabled={pendingSupplierId === supplier.id}
+                        onClick={() =>
+                          void runAction(supplier, {
+                            action: 'set-supplier-status',
+                            supplierId: supplier.id,
+                            status: supplier.status === 'Active' ? 'Inactive' : 'Active',
+                          })
+                        }
+                        type="button"
+                      >
+                        {supplier.status === 'Active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                      {canDelete && (
+                        <button
+                          className="text-xs font-medium text-red-600 hover:underline"
+                          disabled={pendingSupplierId === supplier.id}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Delete ${supplier.name}? Suppliers linked to purchase orders or products must be deactivated instead.`,
+                              )
+                            ) {
+                              void runAction(supplier, {
+                                action: 'delete-supplier',
+                                supplierId: supplier.id,
+                              })
+                            }
+                          }}
+                          type="button"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>,
+                  ]
+                : []),
+            ])}
+            empty={
+              <Empty title="No suppliers yet" body="Add the first supplier to manage purchasing." />
+            }
+          />
+        </section>
+        <aside className="surface self-start p-5">
+          <p className="text-xs font-medium text-teal-700">Supplier profile</p>
+          {selected ? (
+            <>
+              <h2 className="mt-2 text-lg font-semibold tracking-[-0.02em]">{selected.name}</h2>
+              <dl className="mt-5 space-y-4 text-sm">
+                <Detail label="Lead time" value={`${selected.leadTime} days`} />
+                <Detail label="Contact" value={selected.contact ?? '—'} />
+                <Detail label="Contact details" value={selected.phone} />
+                <Detail label="Status" value={selected.status} />
+              </dl>
+            </>
+          ) : (
+            <p className="mt-3 text-sm text-slate-500">Supplier details will appear here.</p>
+          )}
+        </aside>
+      </div>
+      {selected && (
+        <SupplierCatalogPanel
+          canManage={canManage}
+          catalog={data.supplierProducts}
+          key={selected.id}
+          onCreateProduct={() => onCreateProduct(selected.id)}
+          onNotice={onNotice}
+          supplier={selected}
         />
-        <Table
-          columns={['Supplier', 'Contact', 'Contact details', 'Lead time', 'Open POs', 'Status']}
-          rows={data.suppliers.map((supplier) => [
-            <button className="text-left" key="supplier" onClick={() => setSelectedID(supplier.id)}>
-              <strong>{supplier.name}</strong>
-              <small>{supplier.contact}</small>
-            </button>,
-            supplier.contact,
-            supplier.phone,
-            `${supplier.leadTime} days`,
-            data.purchaseOrders.filter(
-              (po) => po.supplier === supplier.name && po.status !== 'received',
-            ).length,
-            <Status key="status" value="Active" />,
-          ])}
-        />
-      </section>
-      <aside className="surface self-start p-5">
-        <p className="text-xs font-medium text-teal-700">Supplier profile</p>
-        <h2 className="mt-2 text-lg font-semibold tracking-[-0.02em]">
-          {data.suppliers.find((item) => item.id === selectedID)?.name}
-        </h2>
-        <dl className="mt-5 space-y-4 text-sm">
-          <Detail
-            label="Lead time"
-            value={`${data.suppliers.find((item) => item.id === selectedID)?.leadTime ?? 0} days`}
-          />
-          <Detail
-            label="Contact"
-            value={data.suppliers.find((item) => item.id === selectedID)?.contact ?? '—'}
-          />
-          <Detail
-            label="Contact details"
-            value={data.suppliers.find((item) => item.id === selectedID)?.phone ?? '—'}
-          />
-          <Detail
-            label="Status"
-            value={data.suppliers.find((item) => item.id === selectedID)?.status ?? 'Active'}
-          />
-        </dl>
-      </aside>
+      )}
     </div>
   )
 }
@@ -1623,17 +1905,34 @@ function PurchaseOrdersView({
   onNotice: (message: string) => void
 }) {
   const [selectedID, setSelectedID] = useState(data.purchaseOrders[0]?.id ?? '')
+  const [poFilter, setPoFilter] = useState('All')
+  const [poPage, setPoPage] = useState(1)
   const [pending, setPending] = useState(false)
+  const [pendingDecision, setPendingDecision] = useState<string | null>(null)
+  const pendingRef = useRef(false)
   const [error, setError] = useState('')
   const router = useRouter()
-  const selected = data.purchaseOrders.find((po) => po.id === selectedID) ?? data.purchaseOrders[0]
+  const filteredPurchaseOrders = data.purchaseOrders.filter((po) =>
+    poFilter === 'Approval'
+      ? po.status === 'pending-approval'
+      : poFilter === 'Inbound'
+        ? ['approved', 'ordered', 'partially-received'].includes(po.status)
+        : true,
+  )
+  const pageCount = Math.max(1, Math.ceil(filteredPurchaseOrders.length / 5))
+  const currentPage = Math.min(poPage, pageCount)
+  const visiblePurchaseOrders = filteredPurchaseOrders.slice((currentPage - 1) * 5, currentPage * 5)
+  const selected =
+    filteredPurchaseOrders.find((po) => po.id === selectedID) ?? filteredPurchaseOrders[0]
   const status = selected?.status ?? ''
   const manager = role === 'manager'
   const canReceive = ['administrator', 'inventory', 'manager'].includes(role)
 
   async function runDecision(action: string) {
-    if (!selected) return
+    if (!selected || pendingRef.current) return
+    pendingRef.current = true
     setPending(true)
+    setPendingDecision(action)
     setError('')
     try {
       const response = await fetch('/api/app/operations', {
@@ -1650,11 +1949,11 @@ function PurchaseOrdersView({
       onNotice(`${selected.number} ${action === 'approve' ? 'approved' : `${action}ed`}.`)
       router.refresh()
     } catch (decisionError) {
-      setError(
-        decisionError instanceof Error ? decisionError.message : 'Unable to continue.',
-      )
+      setError(decisionError instanceof Error ? decisionError.message : 'Unable to continue.')
     } finally {
+      pendingRef.current = false
       setPending(false)
+      setPendingDecision(null)
     }
   }
 
@@ -1662,17 +1961,25 @@ function PurchaseOrdersView({
     <div className="grid gap-6 xl:grid-cols-[.9fr_1.1fr]">
       <section className="surface self-start">
         <Toolbar>
-          <Segmented options={['All', 'Approval', 'Inbound']} value="All" onChange={() => {}} />
+          <Segmented
+            options={['All', 'Approval', 'Inbound']}
+            value={poFilter}
+            onChange={(value) => {
+              setPoFilter(value)
+              setPoPage(1)
+            }}
+          />
           <button className="secondary-button" onClick={onNew}>
             <Plus size={15} /> New draft
           </button>
         </Toolbar>
         <div className="divide-y divide-slate-100">
-          {data.purchaseOrders.map((po) => (
+          {visiblePurchaseOrders.map((po) => (
             <button
               className={`po-list-row ${selected?.id === po.id ? 'po-list-row-active' : ''}`}
               key={po.id}
               onClick={() => setSelectedID(po.id)}
+              type="button"
             >
               <div className="min-w-0 flex-1 text-left">
                 <strong>{po.number}</strong>
@@ -1686,10 +1993,39 @@ function PurchaseOrdersView({
               </div>
             </button>
           ))}
-          {!data.purchaseOrders.length && (
-            <p className="px-1 py-4 text-sm text-slate-500">No purchase orders yet.</p>
+          {!visiblePurchaseOrders.length && (
+            <p className="px-5 py-5 text-sm text-slate-500">
+              {data.purchaseOrders.length
+                ? `No purchase orders in ${poFilter.toLowerCase()}.`
+                : 'No purchase orders yet.'}
+            </p>
           )}
         </div>
+        {filteredPurchaseOrders.length > 0 && (
+          <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3">
+            <span className="text-xs text-slate-500">
+              Page {currentPage} of {pageCount} · {filteredPurchaseOrders.length} orders
+            </span>
+            <div className="flex gap-2">
+              <button
+                className="secondary-button"
+                disabled={currentPage <= 1}
+                onClick={() => setPoPage(currentPage - 1)}
+                type="button"
+              >
+                Previous
+              </button>
+              <button
+                className="secondary-button"
+                disabled={currentPage >= pageCount}
+                onClick={() => setPoPage(currentPage + 1)}
+                type="button"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </section>
       {selected && (
         <section className="surface">
@@ -1705,29 +2041,49 @@ function PurchaseOrdersView({
                   {selected.createdByName ? ` · drafted by ${selected.createdByName}` : ''}
                 </p>
               </div>
-              {canReceive && !['Draft', 'Pending Approval'].includes(status) && (
+              {['procurement', 'manager'].includes(role) && status === 'approved' && (
+                <button
+                  className="secondary-button"
+                  disabled={pending}
+                  onClick={() => runDecision('order')}
+                >
+                  {pendingDecision === 'order' ? (
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                  ) : (
+                    <Truck size={15} />
+                  )}
+                  {pendingDecision === 'order' ? 'Marking ordered…' : 'Mark as ordered'}
+                </button>
+              )}
+              {canReceive && ['ordered', 'partially-received'].includes(status) && (
                 <button className="primary-button" onClick={() => onReceive(selected)}>
                   <PackageCheck size={15} /> Receive stock
                 </button>
               )}
             </div>
             <div className="mt-5 flex flex-wrap items-center gap-1">
-              {['draft', 'pending-approval', 'approved', 'ordered', 'partially-received', 'received'].map(
-                (step, index, all) => (
-                  <div className="flex items-center" key={step}>
-                    <span className={`po-step ${step === status ? 'po-step-active' : ''}`}>
-                      {human(step)}
-                    </span>
-                    {index < all.length - 1 && (
-                      <ArrowRight className="mx-1 text-slate-300" size={13} />
-                    )}
-                  </div>
-                ),
-              )}
+              {[
+                'draft',
+                'pending-approval',
+                'approved',
+                'ordered',
+                'partially-received',
+                'received',
+              ].map((step, index, all) => (
+                <div className="flex items-center" key={step}>
+                  <span className={`po-step ${step === status ? 'po-step-active' : ''}`}>
+                    {human(step)}
+                  </span>
+                  {index < all.length - 1 && (
+                    <ArrowRight className="mx-1 text-slate-300" size={13} />
+                  )}
+                </div>
+              ))}
             </div>
           </div>
           <Table
             columns={['Variant', 'Ordered', 'Received', 'Outstanding', 'Unit cost', 'Line total']}
+            pageSize={5}
             rows={selected.items.map((item) => [
               <strong key="variant">{item.variant}</strong>,
               item.ordered,
@@ -1736,9 +2092,7 @@ function PurchaseOrdersView({
               money(item.unitCost),
               money(item.ordered * item.unitCost),
             ])}
-            empty={
-              <Empty title="No line items" body="This draft has no items attached yet." />
-            }
+            empty={<Empty title="No line items" body="This draft has no items attached yet." />}
           />
           <div className="border-t border-slate-100 p-5">
             <h3 className="text-sm font-semibold">Approval flow</h3>
@@ -1747,9 +2101,7 @@ function PurchaseOrdersView({
                 <Check size={13} />
               </span>
               <p className="leading-5">
-                {selected.createdByName
-                  ? `Draft prepared by ${selected.createdByName}. `
-                  : ''}
+                {selected.createdByName ? `Draft prepared by ${selected.createdByName}. ` : ''}
                 {status === 'pending-approval'
                   ? 'A manager decision is required before ordering.'
                   : `Current status: ${human(status)}.`}
@@ -1763,7 +2115,12 @@ function PurchaseOrdersView({
                   disabled={pending}
                   onClick={() => runDecision('submit')}
                 >
-                  <Send size={15} /> Submit for approval
+                  {pendingDecision === 'submit' ? (
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                  ) : (
+                    <Send size={15} />
+                  )}
+                  {pendingDecision === 'submit' ? 'Submitting…' : 'Submit for approval'}
                 </button>
               </div>
             )}
@@ -1774,14 +2131,24 @@ function PurchaseOrdersView({
                   disabled={pending}
                   onClick={() => runDecision('reject')}
                 >
-                  <X size={15} /> Reject
+                  {pendingDecision === 'reject' ? (
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                  ) : (
+                    <X size={15} />
+                  )}
+                  {pendingDecision === 'reject' ? 'Rejecting…' : 'Reject'}
                 </button>
                 <button
                   className="primary-button"
                   disabled={pending}
                   onClick={() => runDecision('approve')}
                 >
-                  <Check size={15} /> Approve order
+                  {pendingDecision === 'approve' ? (
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                  ) : (
+                    <Check size={15} />
+                  )}
+                  {pendingDecision === 'approve' ? 'Approving…' : 'Approve order'}
                 </button>
               </div>
             )}
@@ -2003,9 +2370,7 @@ function ReportsView({ data }: { data: OperationsData }) {
               }
             />
           )}
-          {report.id === 'sales-by-channel' && (
-            <SalesByChannelReport sales={data.sales} />
-          )}
+          {report.id === 'sales-by-channel' && <SalesByChannelReport sales={data.sales} />}
           {report.id === 'stock-movements' && (
             <Table
               columns={['Date', 'Variant', 'Event', 'Change', 'Balance', 'Reference']}
@@ -2028,7 +2393,14 @@ function ReportsView({ data }: { data: OperationsData }) {
           )}
           {report.id === 'supplier-performance' && (
             <Table
-              columns={['Supplier', 'Contact', 'Contact details', 'Lead time', 'Open POs', 'Outstanding units']}
+              columns={[
+                'Supplier',
+                'Contact',
+                'Contact details',
+                'Lead time',
+                'Open POs',
+                'Outstanding units',
+              ]}
               rows={data.suppliers.map((supplier) => {
                 const open = data.purchaseOrders.filter(
                   (po) => po.supplier === supplier.name && !['received'].includes(po.status),
@@ -2048,7 +2420,9 @@ function ReportsView({ data }: { data: OperationsData }) {
                   ),
                 ]
               })}
-              empty={<Empty title="No suppliers yet" body="Add suppliers to populate this report." />}
+              empty={
+                <Empty title="No suppliers yet" body="Add suppliers to populate this report." />
+              }
             />
           )}
           {report.id === 'purchase-orders' && (
@@ -2062,7 +2436,9 @@ function ReportsView({ data }: { data: OperationsData }) {
                 money(po.baseCost),
                 po.items.reduce((sum, item) => sum + item.outstanding, 0),
               ])}
-              empty={<Empty title="No purchase orders yet" body="Draft a PO to populate this report." />}
+              empty={
+                <Empty title="No purchase orders yet" body="Draft a PO to populate this report." />
+              }
             />
           )}
           {report.id === 'returns' && (
@@ -2171,10 +2547,7 @@ function IntegrationsView({ data }: { data: OperationsData }) {
         </div>
       </div>
       <section className="surface">
-        <SectionHeading
-          subtitle="Connection states will appear here"
-          title="Connected services"
-        />
+        <SectionHeading subtitle="Connection states will appear here" title="Connected services" />
         {data.integrations.length ? (
           <div className="integration-grid">
             {data.integrations.map((integration) => (
@@ -2212,14 +2585,15 @@ function UsersView({
 }) {
   const router = useRouter()
   const [pendingId, setPendingId] = useState<string | null>(null)
+  const [pendingAction, setPendingAction] = useState<'status' | 'delete' | null>(null)
   const [error, setError] = useState('')
 
   async function runStatusToggle(target: OperationsData['users'][number]) {
+    if (pendingId !== null) return
     const nextStatus = target.status === 'Active' ? 'Inactive' : 'Active'
-    const action = nextStatus === 'Inactive'
-      ? 'deactivate'
-      : 'reactivate'
+    const action = nextStatus === 'Inactive' ? 'deactivate' : 'reactivate'
     setPendingId(target.id)
+    setPendingAction('status')
     setError('')
     try {
       const response = await fetch('/api/app/operations', {
@@ -2234,10 +2608,12 @@ function UsersView({
       setError(toggleError instanceof Error ? toggleError.message : 'Unable to continue.')
     } finally {
       setPendingId(null)
+      setPendingAction(null)
     }
   }
 
   async function removeUser(target: OperationsData['users'][number]) {
+    if (pendingId !== null) return
     if (
       !window.confirm(
         `Permanently delete ${target.name}'s account (${target.email})? The Supabase Auth login is removed too.`,
@@ -2246,6 +2622,7 @@ function UsersView({
       return
     }
     setPendingId(target.id)
+    setPendingAction('delete')
     setError('')
     try {
       const response = await fetch('/api/app/operations', {
@@ -2260,6 +2637,7 @@ function UsersView({
       setError(deleteError instanceof Error ? deleteError.message : 'Unable to continue.')
     } finally {
       setPendingId(null)
+      setPendingAction(null)
     }
   }
 
@@ -2284,15 +2662,24 @@ function UsersView({
           <div className="flex flex-wrap gap-2" key="actions">
             <button
               className={`text-action ${user.status === 'Active' ? 'text-amber-700' : ''}`}
-              disabled={pendingId === user.id}
+              disabled={pendingId !== null}
               onClick={() => runStatusToggle(user)}
               type="button"
             >
-              {user.status === 'Active' ? 'Deactivate' : 'Activate'}
+              {pendingId === user.id && pendingAction === 'status' ? (
+                <LoaderCircle aria-hidden="true" className="animate-spin" size={14} />
+              ) : null}
+              {pendingId === user.id && pendingAction === 'status'
+                ? user.status === 'Active'
+                  ? 'Deactivating…'
+                  : 'Activating…'
+                : user.status === 'Active'
+                  ? 'Deactivate'
+                  : 'Activate'}
             </button>
             <button
               className="text-action"
-              disabled={pendingId === user.id}
+              disabled={pendingId !== null}
               onClick={() => onEdit(user)}
               type="button"
             >
@@ -2300,11 +2687,14 @@ function UsersView({
             </button>
             <button
               className="text-action text-red-700"
-              disabled={pendingId === user.id}
+              disabled={pendingId !== null}
               onClick={() => removeUser(user)}
               type="button"
             >
-              Delete
+              {pendingId === user.id && pendingAction === 'delete' ? (
+                <LoaderCircle aria-hidden="true" className="animate-spin" size={14} />
+              ) : null}
+              {pendingId === user.id && pendingAction === 'delete' ? 'Deleting…' : 'Delete'}
             </button>
           </div>,
         ])}
@@ -2536,7 +2926,7 @@ function Drawer({
     inertNodes.forEach((node) => node.setAttribute('inert', ''))
     const dialog = dialogRef.current
     const focusable = dialog?.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href]',
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href]',
     )
     focusable?.[0]?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2605,50 +2995,98 @@ function ChartLegend({ color, label, value }: { color: string; label: string; va
 }
 
 /** Line graph of total units on hand for the last 30 days (from the ledger). */
-function StockTimelineChart({
-  timeline,
-}: {
-  timeline: Array<{ date: string; onHand: number }>
-}) {
+function StockTimelineChart({ timeline }: { timeline: Array<{ date: string; onHand: number }> }) {
   if (timeline.length < 2) {
-    return (
-      <svg aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 300 120">
-        <text fill="rgb(100 116 139)" fontSize="10" x="12" y="20">
-          Not enough ledger history to draw a trend yet.
-        </text>
-      </svg>
-    )
+    return <p className="sales-chart-empty">Not enough ledger history to show a trend.</p>
   }
-  const width = 300
-  const height = 120
-  const pad = 10
+  const width = 680
+  const height = 250
+  const left = 54
+  const right = 12
+  const top = 14
+  const bottom = 34
+  const plotWidth = width - left - right
+  const plotHeight = height - top - bottom
   const values = timeline.map((point) => point.onHand)
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  const span = max - min || 1
+  const min = Math.min(0, ...values)
+  const max = Math.max(1, ...values)
+  const span = max - min
   const points = timeline.map((point, index) => {
-    const x = (index / (timeline.length - 1)) * width
-    const y = height - pad - ((point.onHand - min) / span) * (height - 2 * pad)
-    return `${x.toFixed(1)},${y.toFixed(1)}`
+    const x = left + (index / (timeline.length - 1)) * plotWidth
+    const y = top + plotHeight - ((point.onHand - min) / span) * plotHeight
+    return { ...point, x, y }
   })
-  const line = points.join(' ')
-  const area = `0,${height} ${line} ${width},${height}`
+  const labelIndices = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])]
   return (
-    <svg
-      aria-label="Units on hand over the last 30 days"
-      preserveAspectRatio="none"
-      role="img"
-      viewBox={`0 0 ${width} ${height}`}
-    >
-      <polygon fill="rgba(13, 148, 136, 0.14)" points={area} />
-      <polyline
-        fill="none"
-        points={line}
-        stroke="#0d9488"
-        strokeLinejoin="round"
-        strokeWidth="2.5"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
+    <>
+      <svg
+        aria-describedby="stock-trend-description"
+        aria-labelledby="stock-trend-title"
+        preserveAspectRatio="none"
+        role="img"
+        viewBox={`0 0 ${width} ${height}`}
+      >
+        <title id="stock-trend-title">Units on hand over the last 30 days</title>
+        <desc id="stock-trend-description">
+          Daily total units reconstructed from inventory transactions, from {timeline[0].date}{' '}
+          through {timeline[timeline.length - 1].date}.
+        </desc>
+        {[0, 0.5, 1].map((fraction) => {
+          const y = top + plotHeight * fraction
+          const value = Math.round(max * (1 - fraction))
+          return (
+            <g key={fraction}>
+              <line className="sales-chart-gridline" x1={left} x2={width - right} y1={y} y2={y} />
+              <text className="sales-chart-axis-label" textAnchor="end" x={left - 8} y={y + 4}>
+                {value}
+              </text>
+            </g>
+          )
+        })}
+        <polyline
+          className="stock-chart-line"
+          points={points.map((point) => `${point.x},${point.y}`).join(' ')}
+        />
+        {labelIndices.map((index) => {
+          const point = points[index]
+          return (
+            <text
+              className="sales-chart-axis-label"
+              key={point.date}
+              textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}
+              x={point.x}
+              y={height - 10}
+            >
+              {new Intl.DateTimeFormat('en-PH', {
+                month: 'short',
+                day: 'numeric',
+                timeZone: 'UTC',
+              }).format(new Date(`${point.date}T00:00:00Z`))}
+            </text>
+          )
+        })}
+      </svg>
+      <details className="chart-data-details">
+        <summary>View daily inventory values as a table</summary>
+        <div className="chart-data-scroll">
+          <table className="chart-data-table">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Units on hand</th>
+              </tr>
+            </thead>
+            <tbody>
+              {timeline.map((point) => (
+                <tr key={point.date}>
+                  <th scope="row">{formatDate(point.date)}</th>
+                  <td>{point.onHand}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </>
   )
 }

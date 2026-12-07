@@ -34,6 +34,7 @@ export function UserAccountPanel({ mode, onClose, onComplete, target }: Props) {
   const [pending, setPending] = useState(false)
 
   async function submit() {
+    if (pending) return
     setPending(true)
     setError('')
     try {

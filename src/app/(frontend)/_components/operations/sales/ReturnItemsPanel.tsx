@@ -13,8 +13,6 @@ type Props = {
   role: string
 }
 
-type ReturnPlan = Record<string, number>
-
 async function runOperation(body: Record<string, unknown>) {
   const response = await fetch('/api/app/operations', {
     method: 'POST',
@@ -23,7 +21,7 @@ async function runOperation(body: Record<string, unknown>) {
   })
   const result = (await response.json()) as {
     error?: string
-    result?: { returnedQuantity?: number; stock?: number }
+    result?: { items?: Array<{ returnedQuantity: number; stock: number }> }
   }
   if (!response.ok) throw new Error(result.error ?? 'Unable to process this return.')
   return result.result
@@ -40,7 +38,7 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
       remaining: Math.max(0, item.quantity - item.returnedQuantity),
     }
   })
-  const [plan, setPlan] = useState<ReturnPlan>({})
+  const [plan, setPlan] = useState<Record<string, number>>({})
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
 
@@ -51,23 +49,22 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
   const openLines = returnable.filter((item) => item.remaining > 0)
 
   async function submit() {
+    if (pending) return
     setPending(true)
     setError('')
     try {
-      let restocked = 0
+      const items = []
       for (const item of returnable) {
         const quantity = plan[item.id] ?? 0
         if (!Number.isInteger(quantity) || quantity <= 0) continue
         if (quantity > item.remaining) {
           throw new Error(`Only ${item.remaining} unit(s) can still be returned for ${item.sku}.`)
         }
-        await runOperation({
-          action: 'return-sale-item',
-          quantity,
-          saleItemId: item.id,
-        })
-        restocked += quantity
+        items.push({ quantity, saleItemId: item.id })
       }
+      if (!items.length) return
+      await runOperation({ action: 'return-sale-items', items })
+      const restocked = items.reduce((total, item) => total + item.quantity, 0)
       onComplete(
         `${restocked} unit(s) restocked for ${reference}. Balances updated in the inventory ledger.`,
       )
@@ -162,8 +159,8 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
       )}
 
       <div className="rounded-xl bg-teal-50 p-4 text-sm text-teal-900">
-        Returned units are written to the inventory ledger as RETURN events and increase the
-        variant stock balance immediately.
+        Returned units are written to the inventory ledger as RETURN events and increase the variant
+        stock balance immediately.
       </div>
       {error && <p className="form-error">{error}</p>}
       {openLines.length > 0 && (
@@ -171,11 +168,7 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
           <button className="secondary-button" onClick={onClose} type="button">
             Cancel
           </button>
-          <button
-            className="primary-button"
-            disabled={pending || plannedUnits === 0}
-            type="submit"
-          >
+          <button className="primary-button" disabled={pending || plannedUnits === 0} type="submit">
             {pending ? <LoaderCircle className="animate-spin" size={16} /> : <Undo2 size={16} />}
             Restock {plannedUnits} unit{plannedUnits === 1 ? '' : 's'}
           </button>
