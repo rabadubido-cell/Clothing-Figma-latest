@@ -21,6 +21,7 @@ const ROLE_OPTIONS: Array<[string, string]> = [
   ['Sales Staff', 'Sales Staff'],
   ['Procurement Staff', 'Procurement Staff'],
   ['Manager', 'Manager / Owner'],
+  ['Production Staff', 'Production / Warehouse Staff'],
 ]
 
 export function UserAccountPanel({ mode, onClose, onComplete, target }: Props) {

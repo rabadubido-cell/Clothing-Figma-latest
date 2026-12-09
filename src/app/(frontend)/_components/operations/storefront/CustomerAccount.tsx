@@ -110,7 +110,7 @@ export function CustomerAccount({
     try {
       const response = await fetch('/api/customer/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Unable to sign out. Try again.')
-      router.replace('/e-com/account/sign-in')
+      router.replace('/login?next=/e-com/account')
       router.refresh()
     } catch (logoutError) {
       setError(logoutError instanceof Error ? logoutError.message : 'Unable to sign out.')

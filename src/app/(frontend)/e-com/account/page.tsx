@@ -8,7 +8,7 @@ export default async function CustomerAccountPage({
   searchParams: Promise<{ placed?: string }>
 }) {
   const customer = await getCurrentCustomer()
-  if (!customer) redirect('/e-com/account/sign-in')
+  if (!customer) redirect('/login?next=/e-com/account')
   const [data, params] = await Promise.all([getCustomerAccountData(customer.authId), searchParams])
   return <CustomerAccount customer={customer} data={data} placedOrder={params.placed ?? ''} />
 }

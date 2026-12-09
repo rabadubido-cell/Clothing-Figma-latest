@@ -588,7 +588,7 @@ export function Storefront({ products, isHome = false }: StorefrontProps) {
                   {wishlistIds.includes(product.id) ? 'Saved to wishlist' : 'Save to wishlist'}
                 </button>
               ) : (
-                <Link className="store-save-link" href="/e-com/account/sign-in">
+                <Link className="store-save-link" href="/login?next=/e-com/shop">
                   Sign in to save this style
                 </Link>
               )}

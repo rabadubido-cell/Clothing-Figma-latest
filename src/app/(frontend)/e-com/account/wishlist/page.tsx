@@ -8,7 +8,7 @@ import { CustomerWishlist } from '../../../_components/operations/storefront/Cus
 
 export default async function CustomerWishlistPage() {
   const customer = await getCurrentCustomer()
-  if (!customer) redirect('/e-com/account/sign-in')
+  if (!customer) redirect('/login?next=/e-com/account/wishlist')
   const [products, productIds] = await Promise.all([
     getStorefrontCatalog(),
     getCustomerWishlistProductIds(customer.authId),

@@ -41,6 +41,7 @@ import {
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import type { OperationsData } from '@/backend/operations/data'
+import { canAccessSection, roleLabels, type StaffRole } from '@/backend/access/staff'
 import { InventoryActionPanel, type InventoryActionMode } from './inventory/InventoryActionPanel'
 import { ProductCatalogPanel } from './products/ProductCatalogPanel'
 import { ProductDetailsPanel } from './products/ProductDetailsPanel'
@@ -106,14 +107,8 @@ const titles: Record<string, [string, string]> = {
   scan: ['Mobile scanner', 'Scanner-ready prototype for receiving, counts, and picking.'],
 }
 
-const roleLabels: Record<string, string> = {
-  administrator: 'Administrator',
-  inventory: 'Inventory Staff',
-  sales: 'Sales Staff',
-  procurement: 'Procurement Staff',
-  manager: 'Manager / Owner',
-  production: 'Production / Warehouse Staff',
-}
+const canUseScanner = (role: string) =>
+  ['administrator', 'inventory', 'manager', 'production'].includes(role)
 
 const formatDate = (value: string | null) =>
   value
@@ -284,7 +279,7 @@ export function OperationsApp({
     try {
       const response = await fetch('/api/app/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Unable to sign out. Please try again.')
-      router.replace('/admin/login')
+      router.replace('/login?next=/admin/dashboard')
       router.refresh()
     } catch (logoutError) {
       setNotice(logoutError instanceof Error ? logoutError.message : 'Unable to sign out.')
@@ -293,39 +288,7 @@ export function OperationsApp({
     }
   }
 
-  const roleAllowed = (key: string) => {
-    if (key === 'users') return user.role === 'administrator'
-    if (user.role === 'sales')
-      return [
-        'dashboard',
-        'products',
-        'inventory',
-        'sales-returns',
-        'reports',
-        'integrations',
-      ].includes(key)
-    if (user.role === 'production')
-      return [
-        'dashboard',
-        'products',
-        'inventory',
-        'materials-production',
-        'warehouses',
-        'reports',
-      ].includes(key)
-    if (user.role === 'procurement')
-      return [
-        'dashboard',
-        'products',
-        'inventory',
-        'suppliers',
-        'purchase-orders',
-        'planning',
-        'reports',
-        'integrations',
-      ].includes(key)
-    return true
-  }
+  const roleAllowed = (key: string) => canAccessSection(user.role as StaffRole, key)
 
   const showNotice = (message: string) => {
     setNotice(message)
@@ -388,7 +351,7 @@ export function OperationsApp({
             ))}
         </nav>
         <div className="mt-auto border-t border-white/8 p-3">
-          {['administrator', 'inventory', 'manager', 'production'].includes(user.role) && (
+          {canUseScanner(user.role) && (
             <button
               className="mb-2 flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-teal-200 hover:bg-white/8"
               onClick={() => setDrawer({ type: 'scan' })}
@@ -401,7 +364,7 @@ export function OperationsApp({
           <div className="rounded-xl bg-white/6 p-3">
             <p className="truncate text-sm font-medium text-white">{user.name}</p>
             <p className="mt-0.5 text-xs text-slate-400">
-              {roleLabels[user.role] ?? human(user.role)}
+              {roleLabels[user.role as StaffRole] ?? human(user.role)}
             </p>
             <button
               aria-busy={logoutPending}
@@ -2657,7 +2620,7 @@ function UsersView({
             <strong>{user.name}</strong>
             <small>{user.email}</small>
           </div>,
-          roleLabels[user.role] ?? human(user.role),
+          (roleLabels as Record<string,string>)[user.role] ?? human(user.role),
           <Status key="status" value={user.status} />,
           <div className="flex flex-wrap gap-2" key="actions">
             <button

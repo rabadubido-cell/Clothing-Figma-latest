@@ -2416,6 +2416,7 @@ const DB_ROLES = [
   'Sales Staff',
   'Procurement Staff',
   'Manager',
+  'Production Staff',
 ] as const
 
 /** Access states allowed by the public.users CHECK constraint. */

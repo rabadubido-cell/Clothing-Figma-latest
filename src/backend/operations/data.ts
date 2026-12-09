@@ -68,15 +68,20 @@ type CatalogImageRow = {
   altText: string
 }
 
-export async function getOperationsData(_user?: AppUser) {
+export async function getOperationsData(_user?: AppUser, section?: string) {
+  const needsCatalog = !section || ['dashboard','products','inventory','sales-returns','suppliers','purchase-orders','planning','reports','scan'].includes(section)
+  const needsActivity = !section || ['dashboard','inventory','sales-returns','planning','reports','scan'].includes(section)
+  const needsSupply = !section || ['dashboard','products','inventory','sales-returns','suppliers','purchase-orders','planning','reports','users','scan'].includes(section)
+  const needsOrders = !section || ['dashboard','sales-returns','reports'].includes(section)
+  const needsReturns = !section || ['dashboard','sales-returns','reports'].includes(section)
   const [catalog, activity, supply, customerOrders, customerReturns, notifications] =
     await Promise.all([
-      getCatalog(),
-      getActivity(),
-      getSupplyChain(),
-      getCustomerOrders(),
-      getCustomerReturns(),
-      getNotifications(_user),
+      needsCatalog ? getCatalog() : Promise.resolve({ categories: [], products: [], sizeOptions: [], colors: [], sizeGroups: [], variants: [] } as Awaited<ReturnType<typeof getCatalog>>),
+      needsActivity ? getActivity() : Promise.resolve({ transactions: [], sales: [], stockTimeline: [], salesAnalytics: [] } as Awaited<ReturnType<typeof getActivity>>),
+      needsSupply ? getSupplyChain() : Promise.resolve({ suppliers: [], supplierProducts: [], purchaseOrders: [], receipts: [], users: [] } as Awaited<ReturnType<typeof getSupplyChain>>),
+      needsOrders ? getCustomerOrders() : Promise.resolve([] as Awaited<ReturnType<typeof getCustomerOrders>>),
+      needsReturns ? getCustomerReturns() : Promise.resolve([] as Awaited<ReturnType<typeof getCustomerReturns>>),
+      _user ? getNotifications(_user) : Promise.resolve([] as Awaited<ReturnType<typeof getNotifications>>),
     ])
 
   const productRows = catalog.products.map((product) => ({
@@ -1186,7 +1191,7 @@ async function getSupplyChain(): Promise<{
     receipts: (row?.receipts ?? []).map((item) => ({
       id: String(item.id),
       number: `RCPT-${String(item.id).padStart(4, '0')}`,
-      po: item.po ?? '—',
+      po: item.po ?? 'G��',
       quantity: toNumber(item.quantity),
       receivedAt: toISO(item.receivedAt) ?? new Date().toISOString(),
     })),
