@@ -279,7 +279,7 @@ export function OperationsApp({
     try {
       const response = await fetch('/api/app/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Unable to sign out. Please try again.')
-      router.replace('/login?next=/admin/dashboard')
+      router.replace('/login')
       router.refresh()
     } catch (logoutError) {
       setNotice(logoutError instanceof Error ? logoutError.message : 'Unable to sign out.')

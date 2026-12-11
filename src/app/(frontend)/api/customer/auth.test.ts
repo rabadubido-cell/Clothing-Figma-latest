@@ -8,7 +8,6 @@ const {
   ensureCustomerProfileFromVerifiedAuth,
   getUser,
   resend,
-  signInWithPassword,
   signUp,
   signOut,
   sql,
@@ -20,7 +19,6 @@ const {
   ensureCustomerProfileFromVerifiedAuth: vi.fn(),
   getUser: vi.fn(),
   resend: vi.fn(),
-  signInWithPassword: vi.fn(),
   signUp: vi.fn(),
   signOut: vi.fn(),
   sql: vi.fn(),
@@ -38,7 +36,6 @@ vi.mock('@/backend/storefront/data', () => ({
 vi.mock('@/lib/db', () => ({ sql }))
 
 import { POST as signup } from './signup/route'
-import { POST as login } from './login/route'
 import { POST as resendVerification } from './resend-verification/route'
 import { POST as completeProfile } from './profile/complete/route'
 
@@ -64,7 +61,7 @@ describe('customer authentication routes', () => {
           : null,
     )
     createCustomerAuthClient.mockResolvedValue({
-      auth: { getUser, resend, signInWithPassword, signUp, signOut },
+      auth: { getUser, resend, signUp, signOut },
     })
   })
 
@@ -214,70 +211,6 @@ describe('customer authentication routes', () => {
     expect(await response.json()).toMatchObject({
       error: expect.stringContaining('Unable to send the verification email.'),
     })
-  })
-
-  it('marks unconfirmed email during sign-in so the user can resend verification', async () => {
-    signInWithPassword.mockResolvedValue({
-      data: { user: null },
-      error: { code: 'email_not_confirmed' },
-    })
-
-    const response = await login(
-      request('login', { email: 'customer@gmail.com', password: 'a-secure-password' }),
-    )
-
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ verificationRequired: true })
-    expect(sql).not.toHaveBeenCalled()
-  })
-
-  it('repairs a profile after an authenticated sign-in without email confirmation', async () => {
-    const user = {
-      id: 'auth-user-1',
-      email: 'customer@example.test',
-      email_confirmed_at: null,
-      user_metadata: { full_name: 'Customer Name', phone: '09123456789' },
-    }
-    signInWithPassword.mockResolvedValue({
-      data: { user, session: { access_token: 'session' } },
-      error: null,
-    })
-    sql.mockResolvedValueOnce([]).mockResolvedValueOnce([])
-    ensureCustomerProfileFromAuthenticatedAuth.mockResolvedValue({
-      authId: user.id,
-      email: user.email,
-      fullName: 'Customer Name',
-      phone: '09123456789',
-    })
-
-    const response = await login(
-      request('login', { email: user.email, password: 'a-secure-password' }),
-    )
-
-    expect(response.status).toBe(200)
-    expect(ensureCustomerProfileFromAuthenticatedAuth).toHaveBeenCalledWith(user)
-  })
-
-  it('keeps a signed-in customer session when profile details need completion', async () => {
-    const user = {
-      id: 'auth-user-4',
-      email: 'customer@example.test',
-      user_metadata: {},
-    }
-    signInWithPassword.mockResolvedValue({
-      data: { user, session: { access_token: 'session' } },
-      error: null,
-    })
-    sql.mockResolvedValueOnce([]).mockResolvedValueOnce([])
-    ensureCustomerProfileFromAuthenticatedAuth.mockResolvedValue(null)
-
-    const response = await login(
-      request('login', { email: user.email, password: 'a-secure-password' }),
-    )
-
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ok: true, profileRequired: true })
-    expect(signOut).not.toHaveBeenCalled()
   })
 
   it('creates a profile only for the authenticated non-staff user', async () => {

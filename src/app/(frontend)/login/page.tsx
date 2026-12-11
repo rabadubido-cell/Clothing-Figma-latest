@@ -23,11 +23,11 @@ export default async function LoginPage({
           <span className="text-lg font-semibold">Threadline</span>
         </div>
         <div className="relative max-w-xl">
-          <p className="mb-4 text-sm font-medium text-[#d9f99d]">Shop and operations, one sign-in.</p>
-          <h1 className="text-balance text-5xl font-semibold leading-[1.08] tracking-[-0.04em]">Sign in once. Get where you need to go.</h1>
-          <p className="mt-6 max-w-lg text-pretty text-lg leading-8 text-white/65">Customers shop and track orders. Staff manage operations. Your account takes you to the right place.</p>
+          <p className="mb-4 text-sm font-medium text-[#d9f99d]">Your Threadline account.</p>
+          <h1 className="text-balance text-5xl font-semibold leading-[1.08] tracking-[-0.04em]">Sign in and pick up where you left off.</h1>
+          <p className="mt-6 max-w-lg text-pretty text-lg leading-8 text-white/65">Track orders, save styles, and check out faster with one account.</p>
         </div>
-        <div className="relative flex gap-8 text-sm text-white/55"><span>Secure sign-in</span><span>Role-based access</span></div>
+        <div className="relative flex gap-8 text-sm text-white/55"><span>Secure sign-in</span><span>Order tracking</span></div>
       </section>
       <section className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-[430px]">
@@ -37,7 +37,7 @@ export default async function LoginPage({
           </div>
           <p className="text-sm font-medium text-[#2d6a56]">Account access</p>
           <h2 className="mt-2 text-4xl font-semibold tracking-[-0.04em] text-stone-950">Welcome back</h2>
-          <p className="mt-3 text-pretty leading-7 text-stone-600">Sign in, or create a customer account in a moment.</p>
+          <p className="mt-3 text-pretty leading-7 text-stone-600">Sign in, or create an account in a moment.</p>
           <Suspense>
             <LoginForm />
           </Suspense>

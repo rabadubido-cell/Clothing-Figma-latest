@@ -12,7 +12,7 @@ export default async function AdminSectionPage({
   const { section } = await params
   if (!isAdminSection(section)) notFound()
   const user = await getCurrentUser()
-  if (!user) redirect('/login?next=/admin/' + encodeURIComponent(section))
+  if (!user) redirect('/login')
   if (!canAccessSection(user.role, section)) redirect(`/admin/${roleHome(user.role)}`)
   const data = await getOperationsData(user, section)
   return <OperationsApp data={data} section={section} user={{ name: user.name, role: user.role }} />
