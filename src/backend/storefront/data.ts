@@ -180,11 +180,19 @@ export async function getCurrentCustomer() {
     getAll: () => cookieStore.getAll(),
     setAll: () => {},
   })
-  let user: Awaited<ReturnType<typeof supabase.auth.getUser>>['data']['user']
+  let user: VerifiedAuthUser | null = null
   try {
-    const result = await supabase.auth.getUser()
-    if (result.error) throw result.error
-    user = result.data.user
+    // getClaims() verifies the JWT locally (asymmetric keys, cached JWKS),
+    // avoiding the extra Auth-server round trip getUser() always makes.
+    const { data } = await supabase.auth.getClaims()
+    const claims = data?.claims
+    if (claims?.sub) {
+      user = {
+        id: claims.sub,
+        email: typeof claims.email === 'string' ? claims.email : undefined,
+        user_metadata: claims.user_metadata,
+      }
+    }
   } catch (error) {
     if (error instanceof Error && error.name === 'AuthSessionMissingError') return null
     throw error

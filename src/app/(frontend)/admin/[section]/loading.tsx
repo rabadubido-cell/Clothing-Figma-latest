@@ -1,4 +1,4 @@
-export default function SectionLoading() {
+export default function AdminSectionLoading() {
   return (
     <main
       className="min-h-screen bg-[#f4f5f4] px-5 py-8 lg:pl-[284px]"

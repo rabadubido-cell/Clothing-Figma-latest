@@ -2,7 +2,7 @@
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 
-export default function SectionError({ reset }: { error: Error; reset: () => void }) {
+export default function AdminSectionError({ reset }: { error: Error; reset: () => void }) {
   return (
     <main className="grid min-h-screen place-items-center bg-[#f4f5f4] px-5">
       <section className="w-full max-w-md rounded-xl bg-white p-7 text-center shadow-[0_0_0_1px_rgba(15,23,42,.08),0_8px_28px_rgba(15,23,42,.08)]">

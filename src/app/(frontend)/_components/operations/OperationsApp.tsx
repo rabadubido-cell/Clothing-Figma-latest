@@ -262,10 +262,10 @@ export function OperationsApp({
       const entityId = encodeURIComponent(String(notification.entityId))
       const destination =
         notification.entityType === 'purchase_order'
-          ? `/admin/purchase-orders?orderId=${entityId}`
+          ? `/admin/purchase-orders#purchase-order-${entityId}`
           : notification.entityType === 'return'
-            ? `/admin/sales-returns?returnId=${entityId}#return-${entityId}`
-            : `/admin/sales-returns?orderId=${entityId}#customer-order-${entityId}`
+            ? `/admin/sales-returns#return-${entityId}`
+            : `/admin/sales-returns#customer-order-${entityId}`
       router.push(destination)
       notificationLockRef.current = false
       setNotificationPending('')
@@ -1891,6 +1891,12 @@ function PurchaseOrdersView({
   const manager = role === 'manager'
   const canReceive = ['administrator', 'inventory', 'manager'].includes(role)
 
+  // Notification links jump here with #purchase-order-<id>; open that order.
+  useEffect(() => {
+    const id = window.location.hash.replace(/^#purchase-order-/, '')
+    if (id && data.purchaseOrders.some((po) => po.id === id)) setSelectedID(id)
+  }, [data.purchaseOrders])
+
   async function runDecision(action: string) {
     if (!selected || pendingRef.current) return
     pendingRef.current = true
@@ -1940,6 +1946,7 @@ function PurchaseOrdersView({
           {visiblePurchaseOrders.map((po) => (
             <button
               className={`po-list-row ${selected?.id === po.id ? 'po-list-row-active' : ''}`}
+              id={`purchase-order-${po.id}`}
               key={po.id}
               onClick={() => setSelectedID(po.id)}
               type="button"

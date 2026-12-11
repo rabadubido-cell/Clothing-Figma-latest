@@ -15,9 +15,10 @@ export async function proxy(request: NextRequest) {
     },
   })
 
-  // getUser() validates the access token and, when it has expired, exchanges
-  // the refresh token and writes the rotated session cookies to the response.
-  await supabase.auth.getUser()
+  // getClaims() verifies the access token locally against the project's
+  // asymmetric signing keys (cached JWKS) and, when the token is about to
+  // expire, refreshes it first and writes the rotated cookies to the response.
+  await supabase.auth.getClaims()
 
   return response
 }

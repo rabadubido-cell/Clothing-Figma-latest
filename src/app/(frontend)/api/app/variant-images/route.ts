@@ -109,7 +109,24 @@ export async function POST(request: Request) {
   let previousPaths: string[] = []
   let savedImages: { id: string; url: string; altText: string; sortOrder: number }[]
 
+  // Upload before opening the transaction: a Storage write takes seconds, and
+  // holding a locked row plus a pooled connection for that long exhausts the
+  // pool under concurrent editors. The lock below still serializes the 5-photo
+  // limit check, and uploaded files are removed if the DB write fails.
   try {
+    for (const file of files) {
+      const storagePath = `${variantId}/${crypto.randomUUID()}.${imageExtensions[file.type]}`
+      const { error: uploadError } = await storage.storage
+        .from(bucketName)
+        .upload(storagePath, file, {
+          cacheControl: '31536000',
+          contentType: file.type,
+          upsert: false,
+        })
+      if (uploadError) throw uploadError
+      uploadedPaths.push(storagePath)
+    }
+
     savedImages = await sql.begin(async (tx) => {
       const variants = await tx<
         {
@@ -137,7 +154,7 @@ export async function POST(request: Request) {
         order by sort_order, product_image_id
         for update
       `
-      if (!replaceGallery && existingImages.length + files.length > maxImages) {
+      if (!replaceGallery && existingImages.length + uploadedPaths.length > maxImages) {
         throw new BusinessRuleError(
           `This variant already has ${existingImages.length} of five photos. Select fewer new photos or replace the current gallery.`,
         )
@@ -149,33 +166,16 @@ export async function POST(request: Request) {
         : existingImages.length
           ? Math.max(...existingImages.map((image) => image.sort_order)) + 1
           : 0
-      const newImages: { path: string; url: string; altText: string; sortOrder: number }[] = []
-
-      for (const [index, file] of files.entries()) {
-        const storagePath = `${variantId}/${crypto.randomUUID()}.${imageExtensions[file.type]}`
-        const { error: uploadError } = await storage.storage
-          .from(bucketName)
-          .upload(storagePath, file, {
-            cacheControl: '31536000',
-            contentType: file.type,
-            upsert: false,
-          })
-        if (uploadError) throw uploadError
-        uploadedPaths.push(storagePath)
-
-        const publicUrl = storage.storage.from(bucketName).getPublicUrl(storagePath).data.publicUrl
-        const altText =
+      const newImages = uploadedPaths.map((path, index) => ({
+        path,
+        url: storage.storage.from(bucketName).getPublicUrl(path).data.publicUrl,
+        altText:
           `${variant.product_name} ${variant.color} size ${variant.size} photo ${firstOrder + index + 1}`.slice(
             0,
             180,
-          )
-        newImages.push({
-          path: storagePath,
-          url: publicUrl,
-          altText,
-          sortOrder: firstOrder + index,
-        })
-      }
+          ),
+        sortOrder: firstOrder + index,
+      }))
 
       if (replaceGallery) {
         await tx`delete from public.product_images where variant_id = ${variantId}`

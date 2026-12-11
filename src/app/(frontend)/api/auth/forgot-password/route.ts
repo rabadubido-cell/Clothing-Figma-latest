@@ -1,7 +1,13 @@
 import { createSupabaseAuthStatelessClient } from '@/lib/supabase'
 
-function siteUrl() {
-  return process.env.NEXT_PUBLIC_SITE_URL || process.env.FIGMA_PUBLIC_URL || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000')
+function siteUrl(request: Request) {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL
+  // In dev the build-time fallback is localhost:3000 while the server may run
+  // on another port, so derive the link from the actual request origin.
+  if (process.env.NODE_ENV !== 'production' && (!configured || configured.includes('localhost'))) {
+    return new URL(request.url).origin
+  }
+  return configured || process.env.FIGMA_PUBLIC_URL || ''
 }
 
 export async function POST(request: Request) {
@@ -10,7 +16,7 @@ export async function POST(request: Request) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return Response.json({ error: 'Enter a valid email address.' }, { status: 400 })
   }
-  const base = siteUrl()
+  const base = siteUrl(request)
   if (!base) return Response.json({ error: 'Password reset is not configured for this site.' }, { status: 503 })
 
   try {

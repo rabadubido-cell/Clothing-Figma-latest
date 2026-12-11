@@ -20,15 +20,16 @@ export async function getCurrentUser(): Promise<AppUser | null> {
     setAll: () => {},
   })
 
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser()
-  if (!authUser) return null
+  // getClaims() verifies the JWT signature locally (asymmetric keys, cached
+  // JWKS), so this does not add a second network round trip per request.
+  const { data } = await supabase.auth.getClaims()
+  const authUserId = data?.claims.sub
+  if (!authUserId) return null
 
   const rows = await sql<{ user_id: string; name: string; email: string; role: string }[]>`
     select user_id, name, email, role
     from public.users
-    where auth_id = ${authUser.id} and status = 'Active'
+    where auth_id = ${authUserId} and status = 'Active'
     limit 1
   `
 
@@ -40,7 +41,7 @@ export async function getCurrentUser(): Promise<AppUser | null> {
 
   return {
     id: String(staff.user_id),
-    authId: authUser.id,
+    authId: authUserId,
     name: staff.name,
     email: staff.email,
     role,

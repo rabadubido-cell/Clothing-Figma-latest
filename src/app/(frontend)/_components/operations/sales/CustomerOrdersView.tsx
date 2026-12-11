@@ -445,6 +445,9 @@ export function CustomerOrdersView({
                             <input maxLength={300} name="reason" required />
                           </label>
                           <button className="secondary-button" disabled={busy} type="submit">
+                            {busy && (
+                              <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                            )}
                             Confirm rejection
                           </button>
                         </form>
@@ -486,6 +489,9 @@ export function CustomerOrdersView({
                           <input maxLength={160} name="trackingNumber" required />
                         </label>
                         <button className="primary-button" disabled={busy} type="submit">
+                          {busy && (
+                            <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                          )}
                           Confirm handoff
                         </button>
                       </form>
@@ -518,6 +524,9 @@ export function CustomerOrdersView({
                             <input maxLength={300} name="reason" required />
                           </label>
                           <button className="secondary-button" disabled={busy} type="submit">
+                            {busy && (
+                              <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                            )}
                             Confirm cancellation
                           </button>
                         </form>
@@ -567,6 +576,13 @@ export function CustomerOrdersView({
                               </label>
                             ))}
                             <button className="secondary-button" disabled={busy} type="submit">
+                              {busy && (
+                                <LoaderCircle
+                                  aria-hidden="true"
+                                  className="animate-spin"
+                                  size={15}
+                                />
+                              )}
                               Create return record
                             </button>
                           </form>
@@ -714,6 +730,9 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
                       }
                       type="button"
                     >
+                      {busy && (
+                        <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                      )}
                       Approve return
                     </button>
                     <button
@@ -724,6 +743,9 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
                       }
                       type="button"
                     >
+                      {busy && (
+                        <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                      )}
                       Decline return
                     </button>
                   </form>
@@ -777,6 +799,9 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
                           )
                         })}
                       <button className="primary-button" disabled={busy} type="submit">
+                        {busy && (
+                          <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                        )}
                         Save inspection
                       </button>
                     </form>
@@ -809,6 +834,9 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
                       <input maxLength={160} name="refundReference" required />
                     </label>
                     <button className="primary-button" disabled={busy} type="submit">
+                      {busy && (
+                        <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                      )}
                       Record manual refund
                     </button>
                   </form>
