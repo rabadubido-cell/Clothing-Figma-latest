@@ -540,6 +540,7 @@ function VariantImageGallery({
 }) {
   const router = useRouter()
   const [pending, setPending] = useState(false)
+  const [removingImageId, setRemovingImageId] = useState('')
   const [replaceGallery, setReplaceGallery] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -605,6 +606,7 @@ function VariantImageGallery({
   async function removeImage(imageId: string) {
     if (pending) return
     setPending(true)
+    setRemovingImageId(imageId)
     setError('')
     setMessage('')
     try {
@@ -626,6 +628,7 @@ function VariantImageGallery({
       setError(deleteError instanceof Error ? deleteError.message : 'Unable to remove this photo.')
     } finally {
       setPending(false)
+      setRemovingImageId('')
     }
   }
 
@@ -655,14 +658,19 @@ function VariantImageGallery({
               </div>
               {canManage && (
                 <button
+                  aria-busy={removingImageId === image.id}
                   aria-label={`Remove ${image.altText} from ${variant.sku}`}
                   className="variant-image-remove"
                   disabled={pending}
                   onClick={() => removeImage(image.id)}
                   type="button"
                 >
-                  <Trash2 aria-hidden="true" size={12} />
-                  Remove
+                  {removingImageId === image.id ? (
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={12} />
+                  ) : (
+                    <Trash2 aria-hidden="true" size={12} />
+                  )}
+                  {removingImageId === image.id ? 'Removing…' : 'Remove'}
                 </button>
               )}
             </div>

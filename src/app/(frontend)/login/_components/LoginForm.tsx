@@ -24,6 +24,7 @@ export function LoginForm() {
     setMessage('')
     const email = String(formData.get('email') ?? '').trim()
     const password = String(formData.get('password') ?? '')
+    let leaving = false
     try {
       if (mode === 'sign-up') {
         const response = await fetch('/api/customer/signup', {
@@ -47,6 +48,7 @@ export function LoginForm() {
           return
         }
         if (!response.ok) throw new Error(result.error ?? 'Unable to create the account.')
+        leaving = true
         router.replace(result.profileRequired ? '/e-com/account' : (next.startsWith('/') ? next : '/e-com/account'))
         router.refresh()
         return
@@ -62,13 +64,16 @@ export function LoginForm() {
         if (result.verificationRequired) setMessage(result.error ?? 'Verify your email before signing in.')
         throw new Error(result.error ?? 'Unable to sign in. Try again.')
       }
+      leaving = true
       router.replace(result.redirect ?? '/e-com/account')
       router.refresh()
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Unable to sign in. Try again.')
     } finally {
-      pendingRef.current = false
-      setPending(false)
+      if (!leaving) {
+        pendingRef.current = false
+        setPending(false)
+      }
     }
   }
 

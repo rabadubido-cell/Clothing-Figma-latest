@@ -3,7 +3,15 @@
 import Link from 'next/link'
 import Image from 'next/image'
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, Eye, Heart, Image as ImageIcon, ShoppingBag } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Eye,
+  Heart,
+  Image as ImageIcon,
+  LoaderCircle,
+  ShoppingBag,
+} from 'lucide-react'
 import type { StoreProduct, StoreVariant } from '@/backend/storefront/data'
 import {
   displayedSize,
@@ -574,18 +582,27 @@ export function Storefront({ products, isHome = false }: StorefrontProps) {
               <p className="store-price">{variant ? money(variant.price) : 'Unavailable'}</p>
               {isVerifiedCustomer ? (
                 <button
+                  aria-busy={wishlistPending}
                   aria-pressed={wishlistIds.includes(product.id)}
                   className="store-wishlist-button"
                   disabled={wishlistPending}
                   onClick={() => toggleWishlist(product.id)}
                   type="button"
                 >
-                  <Heart
-                    aria-hidden="true"
-                    fill={wishlistIds.includes(product.id) ? 'currentColor' : 'none'}
-                    size={16}
-                  />
-                  {wishlistIds.includes(product.id) ? 'Saved to wishlist' : 'Save to wishlist'}
+                  {wishlistPending ? (
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
+                  ) : (
+                    <Heart
+                      aria-hidden="true"
+                      fill={wishlistIds.includes(product.id) ? 'currentColor' : 'none'}
+                      size={16}
+                    />
+                  )}
+                  {wishlistPending
+                    ? 'Saving…'
+                    : wishlistIds.includes(product.id)
+                      ? 'Saved to wishlist'
+                      : 'Save to wishlist'}
                 </button>
               ) : (
                 <Link className="store-save-link" href="/login?next=/e-com/shop">

@@ -19,6 +19,7 @@ export function ResetPasswordForm() {
       setPending(false)
       return
     }
+    let leaving = false
     try {
       const response = await fetch('/api/auth/reset-password', {
         method: 'POST',
@@ -27,12 +28,13 @@ export function ResetPasswordForm() {
       })
       const result = (await response.json()) as { error?: string; redirect?: string }
       if (!response.ok) throw new Error(result.error ?? 'Unable to reset password.')
+      leaving = true
       router.replace(result.redirect ?? '/login')
       router.refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to reset password.')
     } finally {
-      setPending(false)
+      if (!leaving) setPending(false)
     }
   }
 

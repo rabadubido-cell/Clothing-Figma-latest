@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
+import { LoaderCircle } from 'lucide-react'
 import type { OperationsData } from '@/backend/operations/data'
 
 const pageSize = 8
@@ -187,15 +188,24 @@ export function SupplierCatalogPanel({
                               </label>
                               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                                 <button
+                                  aria-busy={pendingKey === item.variantId}
                                   className="text-action text-sm font-medium"
                                   disabled={pendingKey === item.variantId}
                                   type="submit"
                                 >
-                                  Save
+                                  {pendingKey === item.variantId && (
+                                    <LoaderCircle
+                                      aria-hidden="true"
+                                      className="animate-spin"
+                                      size={14}
+                                    />
+                                  )}
+                                  {pendingKey === item.variantId ? 'Saving…' : 'Save'}
                                 </button>
                                 <button
+                                  aria-busy={pendingKey === item.variantId}
                                   aria-label={`Remove ${item.sku} from ${supplier.name}'s catalog`}
-                                  className="text-sm font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                                   disabled={pendingKey === item.variantId || keepsLastVariant}
                                   onClick={() => {
                                     if (
@@ -216,7 +226,14 @@ export function SupplierCatalogPanel({
                                   }}
                                   type="button"
                                 >
-                                  Remove
+                                  {pendingKey === item.variantId && (
+                                    <LoaderCircle
+                                      aria-hidden="true"
+                                      className="animate-spin"
+                                      size={14}
+                                    />
+                                  )}
+                                  {pendingKey === item.variantId ? 'Removing…' : 'Remove'}
                                 </button>
                               </div>
                               {keepsLastVariant && (

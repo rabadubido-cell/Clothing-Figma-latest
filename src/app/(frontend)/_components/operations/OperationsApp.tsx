@@ -1780,6 +1780,7 @@ function SuppliersView({
                         Edit
                       </button>
                       <button
+                        aria-busy={pendingSupplierId === supplier.id}
                         className="text-action text-xs font-medium"
                         disabled={pendingSupplierId === supplier.id}
                         onClick={() =>
@@ -1791,11 +1792,19 @@ function SuppliersView({
                         }
                         type="button"
                       >
-                        {supplier.status === 'Active' ? 'Deactivate' : 'Activate'}
+                        {pendingSupplierId === supplier.id && (
+                          <LoaderCircle aria-hidden="true" className="animate-spin" size={12} />
+                        )}
+                        {pendingSupplierId === supplier.id
+                          ? 'Saving…'
+                          : supplier.status === 'Active'
+                            ? 'Deactivate'
+                            : 'Activate'}
                       </button>
                       {canDelete && (
                         <button
-                          className="text-xs font-medium text-red-600 hover:underline"
+                          aria-busy={pendingSupplierId === supplier.id}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline"
                           disabled={pendingSupplierId === supplier.id}
                           onClick={() => {
                             if (
@@ -1811,7 +1820,10 @@ function SuppliersView({
                           }}
                           type="button"
                         >
-                          Delete
+                          {pendingSupplierId === supplier.id && (
+                            <LoaderCircle aria-hidden="true" className="animate-spin" size={12} />
+                          )}
+                          {pendingSupplierId === supplier.id ? 'Deleting…' : 'Delete'}
                         </button>
                       )}
                     </div>,
