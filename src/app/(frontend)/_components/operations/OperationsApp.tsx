@@ -203,10 +203,12 @@ export function OperationsApp({
   data,
   section,
   user,
+  initialTheme = 'light',
 }: {
   data: OperationsData
   section: string
   user: { name: string; role: string }
+  initialTheme?: 'dark' | 'light'
 }) {
   const router = useRouter()
   const [mobileNav, setMobileNav] = useState(false)
@@ -216,19 +218,25 @@ export function OperationsApp({
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [notificationPending, setNotificationPending] = useState('')
   const notificationLockRef = useRef(false)
-  const [theme, setTheme] = useState<'dark' | 'light'>('light')
+  const [theme, setTheme] = useState<'dark' | 'light'>(initialTheme)
   const [logoutPending, setLogoutPending] = useState(false)
   const logoutPendingRef = useRef(false)
 
   useEffect(() => {
     try {
-      if (window.localStorage.getItem('threadline-theme') === 'dark') setTheme('dark')
+      const stored = window.localStorage.getItem('threadline-theme')
+      if (stored === 'dark' || stored === 'light') {
+        if (stored !== initialTheme) {
+          setTheme(stored)
+          document.cookie = `threadline-theme=${stored}; path=/; max-age=31536000; samesite=lax`
+        }
+      }
     } catch (error) {
       if (!(error instanceof DOMException)) throw error
       setNotice('Theme preference is unavailable in this browser session.')
       window.setTimeout(() => setNotice(''), 3200)
     }
-  }, [])
+  }, [initialTheme])
 
   const lowStock = data.variants.filter((item) => item.available <= item.reorderPoint)
   const totalUnits = data.variants.reduce((sum, item) => sum + item.stock, 0)
@@ -300,6 +308,7 @@ export function OperationsApp({
     setTheme(nextTheme)
     try {
       window.localStorage.setItem('threadline-theme', nextTheme)
+      document.cookie = `threadline-theme=${nextTheme}; path=/; max-age=31536000; samesite=lax`
     } catch (error) {
       if (!(error instanceof DOMException)) throw error
       showNotice('Theme changed for this session, but could not be saved.')

@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 import { ArrowRight, LoaderCircle, LockKeyhole } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -16,12 +16,14 @@ export function LoginForm() {
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
 
-  async function submit(formData: FormData) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     if (pendingRef.current) return
     pendingRef.current = true
     setPending(true)
     setError('')
     setMessage('')
+    const formData = new FormData(event.currentTarget)
     const email = String(formData.get('email') ?? '').trim()
     const password = String(formData.get('password') ?? '')
     let leaving = false
@@ -99,7 +101,7 @@ export function LoginForm() {
   }
 
   return (
-    <form action={submit} className="mt-9 space-y-5">
+    <form className="mt-9 space-y-5" onSubmit={submit}>
       {mode === 'sign-up' && (
         <>
           <div>
@@ -139,7 +141,14 @@ export function LoginForm() {
           {mode === 'sign-in' ? 'New here? Create an account' : 'Already have an account? Sign in'}
         </button>
         {message ? (
-          <button className="text-stone-600 underline-offset-4 hover:underline" formAction={resendVerification} type="submit">
+          <button
+            className="text-stone-600 underline-offset-4 hover:underline"
+            onClick={(event) => {
+              const form = event.currentTarget.form
+              if (form) void resendVerification(new FormData(form))
+            }}
+            type="button"
+          >
             Resend confirmation
           </button>
         ) : null}
