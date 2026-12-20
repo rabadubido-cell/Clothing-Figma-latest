@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/backend/auth/session'
 import { getCurrentCustomer } from '@/backend/storefront/data'
 import { LoginForm } from './_components/LoginForm'
+import { BackToShop } from './_components/BackToShop'
 
 export default async function LoginPage({
   searchParams,
@@ -36,7 +37,10 @@ export default async function LoginPage({
             <span className="font-semibold text-stone-900">Threadline</span>
           </div>
           <p className="text-sm font-medium text-[#2d6a56]">Account access</p>
-          <h2 className="mt-2 text-4xl font-semibold tracking-[-0.04em] text-stone-950">Welcome back</h2>
+          <div className="mt-2 flex items-center justify-between gap-4">
+            <h2 className="text-4xl font-semibold tracking-[-0.04em] text-stone-950">Welcome back</h2>
+            <BackToShop />
+          </div>
           <p className="mt-3 text-pretty leading-7 text-stone-600">Sign in, or create an account in a moment.</p>
           <Suspense>
             <LoginForm />
