@@ -11,6 +11,7 @@ import {
   type SizeSystem,
 } from '@/domain/catalog/sizing'
 import { getPhilippineCities, philippineProvinces } from '@/domain/commerce/philippines-geography'
+import { barangaysForCity } from '@/philippine-address-data'
 import { StoreThemeToggle } from './StoreThemeToggle'
 
 type BagItem = { variantId: string; quantity: number; sizeSystem?: SizeSystem }
@@ -402,13 +403,32 @@ export function CheckoutPanel({
                     </label>
                     <label>
                       <span>Barangay</span>
-                      <input
-                        onChange={(event) =>
-                          setNewAddress({ ...newAddress, barangay: event.target.value })
-                        }
-                        required
-                        value={newAddress.barangay}
-                      />
+                      {barangaysForCity(newAddress.province, newAddress.city).length ? (
+                        <select
+                          onChange={(event) =>
+                            setNewAddress({ ...newAddress, barangay: event.target.value })
+                          }
+                          required
+                          value={newAddress.barangay}
+                        >
+                          <option value="">Choose barangay</option>
+                          {barangaysForCity(newAddress.province, newAddress.city).map(
+                            (barangay) => (
+                              <option key={barangay} value={barangay}>
+                                {barangay}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      ) : (
+                        <input
+                          onChange={(event) =>
+                            setNewAddress({ ...newAddress, barangay: event.target.value })
+                          }
+                          required
+                          value={newAddress.barangay}
+                        />
+                      )}
                     </label>
                     <label className="store-address-wide">
                       <span>Street address</span>

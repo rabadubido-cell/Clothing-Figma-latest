@@ -18,7 +18,20 @@ export async function proxy(request: NextRequest) {
   // getClaims() verifies the access token locally against the project's
   // asymmetric signing keys (cached JWKS) and, when the token is about to
   // expire, refreshes it first and writes the rotated cookies to the response.
-  await supabase.auth.getClaims()
+  try {
+    const { error } = await supabase.auth.getClaims()
+    if (error) throw error
+  } catch {
+    // A stale or missing refresh token must not crash the request. Drop the
+    // Supabase auth cookies so the user is treated as signed out and lands on
+    // the login redirect instead of an "Invalid Refresh Token" error.
+    for (const { name } of request.cookies.getAll()) {
+      if (name.startsWith('sb-') && name.includes('auth-token')) {
+        request.cookies.delete(name)
+        response.cookies.delete(name)
+      }
+    }
+  }
 
   return response
 }

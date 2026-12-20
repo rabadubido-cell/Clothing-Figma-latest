@@ -9,7 +9,7 @@ materials and production, warehouses and 3PL, sales and returns, suppliers, purc
 planning, reports, integrations, users, scanner, drawers, loading, error, empty, success,
 warning, and mismatch states.
 
-Stack: Next.js 16, React 19, TypeScript, Tailwind CSS v4, Payload 4, Lucide icons.
+Stack: Next.js 16, React 19, TypeScript, Tailwind CSS v4, Supabase Postgres/Auth, Lucide icons.
 
 | Domain | Evidence inspected | Result |
 | --- | --- | --- |
@@ -35,9 +35,7 @@ No actionable interface findings remain in the audited scope.
 Passed:
 
 - `pnpm exec tsc --noEmit`
-- `pnpm test` — 9 domain-rule tests
-- `figma make verify-bootstrap`
-- `figma make verify-deploy`
+- `pnpm test` - domain and handler tests
 - Authenticated route sweep for all requested screens
 - Administrator-only user-management route
 - Sales-role direct-route restriction

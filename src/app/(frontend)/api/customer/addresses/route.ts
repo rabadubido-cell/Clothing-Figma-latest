@@ -1,5 +1,6 @@
 import { getCurrentCustomer } from '@/backend/storefront/data'
 import { sql } from '@/lib/db'
+import { isPhilippineCityInProvince } from '@/domain/commerce/philippines-geography'
 
 type AddressInput = {
   label?: unknown
@@ -51,6 +52,16 @@ export async function POST(request: Request) {
     !address.streetAddress
   ) {
     return Response.json({ error: 'Complete every required delivery address field.' }, { status: 400 })
+  }
+
+  // Philippine address validation
+  const province = address.province?.trim() || '';
+  const city = address.city?.trim() || '';
+  if (!isPhilippineCityInProvince(province, city)) {
+    return Response.json(
+      { error: 'Choose a valid city or municipality for the selected province.' },
+      { status: 400 }
+    )
   }
 
   try {

@@ -10,7 +10,7 @@ const pageSize = 8
 type Props = {
   canManage: boolean
   catalog: OperationsData['supplierProducts']
-  onCreateProduct: () => void
+  onCreateProduct: (supplierId: string) => void
   onNotice: (message: string) => void
   supplier: OperationsData['suppliers'][number]
 }
@@ -115,7 +115,7 @@ export function SupplierCatalogPanel({
         {canManage && (
           <button
             className="primary-button self-start sm:self-auto"
-            onClick={onCreateProduct}
+            onClick={() => onCreateProduct(supplier.id)}
             type="button"
           >
             Create product from this supplier
@@ -145,7 +145,7 @@ export function SupplierCatalogPanel({
                 <details className="mt-4 border-t border-slate-200 pt-3">
                   <summary
                     aria-label={`Manage variants for ${group.name}`}
-                    className="cursor-pointer rounded-sm text-sm font-medium text-teal-800 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+                    className="cursor-pointer rounded-sm text-sm font-medium text-teal-800 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
                   >
                     {canManage ? 'View and manage variants' : 'View variants'}
                   </summary>
@@ -236,11 +236,6 @@ export function SupplierCatalogPanel({
                                   {pendingKey === item.variantId ? 'Removing…' : 'Remove'}
                                 </button>
                               </div>
-                              {keepsLastVariant && (
-                                <p className="text-xs text-slate-500">
-                                  At least one variant must remain linked to this supplier.
-                                </p>
-                              )}
                             </form>
                           ) : (
                             <p className="mt-2 text-xs text-slate-600">

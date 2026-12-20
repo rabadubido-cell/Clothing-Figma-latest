@@ -127,8 +127,21 @@ export function suggestedOrderQuantity({
   )
 }
 
+export function reorderPointFor({
+  unitsSold30Days,
+  leadTimeDays,
+  safetyStock,
+}: {
+  unitsSold30Days: number
+  leadTimeDays: number
+  safetyStock: number
+}) {
+  return Math.max(0, Math.ceil((unitsSold30Days / 30) * leadTimeDays + safetyStock))
+}
+
+/** Daily sales velocity thresholds: fast > 2/day, normal 0.5–2/day, slow < 0.5/day. */
 export function movementClass(unitsSold30Days: number) {
-  if (unitsSold30Days >= 10) return 'fast-moving'
-  if (unitsSold30Days >= 3) return 'normal'
+  if (unitsSold30Days > 60) return 'fast-moving'
+  if (unitsSold30Days >= 15) return 'normal'
   return 'slow-moving'
 }

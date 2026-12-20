@@ -211,6 +211,17 @@ export async function POST(request: Request) {
         `
       }
 
+      const defaultWarehouses = await tx<{ warehouse_id: number }[]>`
+        select warehouse_id from public.warehouses
+        where active = true
+        order by is_default desc, warehouse_id
+        limit 1
+      `
+      const warehouseId = defaultWarehouses[0]?.warehouse_id
+      if (!warehouseId) {
+        throw new BusinessRuleError('No active fulfillment warehouse is available for checkout.')
+      }
+
       const variantIds = [...quantities.keys()].sort((a, b) => a - b)
       const variants: Array<{
         variant_id: number
@@ -221,10 +232,22 @@ export async function POST(request: Request) {
         equivalents: Record<string, string>
         color: string
         price: string | number
-        quantity_on_hand: number | null
+        quantity_on_hand: number
       }> = []
       for (const variantId of variantIds) {
-        const rows = await tx<typeof variants>`
+        const rows = await tx<
+          Array<{
+            variant_id: number
+            sku: string
+            product_name: string
+            size_name: string
+            size_system: SizeSystem
+            equivalents: Record<string, string>
+            color: string
+            price: string | number
+            quantity_on_hand: number
+          }>
+        >`
           select
             v.variant_id,
             v.sku,
@@ -239,22 +262,19 @@ export async function POST(request: Request) {
             ), '{}'::json) as equivalents,
             color.color_name as color,
             v.price,
-            i.quantity_on_hand
+            coalesce(i.quantity_on_hand, 0) as quantity_on_hand
           from public.product_variants v
           join public.products p on p.product_id = v.product_id
           join public.product_sizes ps on ps.product_size_id = v.product_size_id
           join public.sizes size on size.size_id = ps.size_id
           join public.colors color on color.color_id = v.color_id
-          left join public.inventory i on i.variant_id = v.variant_id
+          left join public.inventory i
+            on i.variant_id = v.variant_id and i.warehouse_id = ${warehouseId}
           where v.variant_id = ${variantId} and v.active = true
           for update of v
         `
         if (!rows.length) throw new BusinessRuleError('A style in your bag is no longer available.')
-        const stockRows = await tx<{ quantity_on_hand: number }[]>`
-          select quantity_on_hand from public.inventory
-          where variant_id = ${variantId} for update
-        `
-        variants.push({ ...rows[0], quantity_on_hand: stockRows[0]?.quantity_on_hand ?? 0 })
+        variants.push(rows[0])
       }
 
       const activeReservations = await tx<{ variant_id: number; reserved: string | number }[]>`
@@ -262,6 +282,7 @@ export async function POST(request: Request) {
         from public.customer_order_items oi
         join public.customer_orders o on o.order_id = oi.order_id
         where oi.variant_id = any(${variantIds})
+          and o.warehouse_id = ${warehouseId}
           and o.status in ('pending_review', 'accepted', 'preparing')
         group by oi.variant_id
       `
@@ -291,16 +312,25 @@ export async function POST(request: Request) {
           source, customer_auth_id, customer_name, customer_email, customer_phone,
           recipient_name, shipping_phone, province, city, barangay, street_address,
           postal_code, landmark, shipping_zone_id, shipping_fee, subtotal, total_amount,
-          payment_method, payment_status, status
+          payment_method, payment_status, status, warehouse_id
         ) values (
           'website', ${customer.authId}::uuid, ${customer.fullName}, ${customer.email},
           ${customer.phone}, ${address.recipientName}, ${address.phone}, ${address.province},
           ${address.city}, ${address.barangay}, ${address.streetAddress}, ${address.postalCode},
           ${address.landmark}, ${zone.zone_id}, ${totals.shippingFee}, ${totals.subtotal},
-          ${totals.total}, ${paymentMethod}, 'pending', 'pending_review'
+          ${totals.total}, ${paymentMethod}, 'pending', 'pending_review', ${warehouseId}
         ) returning order_id, order_number
       `
       const order = orders[0]
+      await tx`
+        insert into public.payment_transactions
+          (order_id, provider, provider_payment_id, amount, currency, method, status)
+        values (
+          ${order.order_id}, 'simulated-payment', ${`checkout-${order.order_number}`},
+          ${totals.total}, 'PHP', ${paymentMethod}, 'pending'
+        )
+        on conflict (provider, provider_payment_id) do nothing
+      `
       for (const variant of variants) {
         const orderQuantity = quantities.get(variant.variant_id)
         if (!orderQuantity) throw new BusinessRuleError('A bag item has an invalid quantity.')
@@ -354,4 +384,32 @@ export async function POST(request: Request) {
       { status: 500 },
     )
   }
+}
+
+export async function PATCH(request: Request) {
+  const customer = await getCurrentCustomer()
+  if (!customer) return Response.json({ error: 'Sign in to continue.' }, { status: 401 })
+  const input = (await request.json().catch(() => null)) as { orderId?: unknown } | null
+  const orderId = Number(input?.orderId)
+  if (!Number.isInteger(orderId) || orderId <= 0) {
+    return Response.json({ error: 'Choose a valid order.' }, { status: 400 })
+  }
+  const rows = await sql`
+    update public.customer_orders
+    set status = 'delivered',
+        delivered_at = coalesce(delivered_at, now()),
+        status_updated_at = now(),
+        updated_at = now()
+    where order_id = ${orderId}
+      and customer_auth_id = ${customer.authId}::uuid
+      and status = 'in_transit'
+    returning order_id
+  `
+  if (!rows.length) {
+    return Response.json(
+      { error: 'That order cannot be marked received yet.' },
+      { status: 400 },
+    )
+  }
+  return Response.json({ ok: true })
 }

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import type { OperationsData } from '@/backend/operations/data'
 import { isWithinReturnWindow } from '@/domain/commerce/rules'
 import { isSizeSystem, sizeSystemLabel } from '@/domain/catalog/sizing'
+import { barangaysForCity, citiesForProvince, provinces } from '@/philippine-address-data'
 
 type Order = OperationsData['customerOrders'][number]
 type OrderReturns = OperationsData['customerReturns']
@@ -25,16 +26,20 @@ const sizeLabel = (size: string, system: string | null) =>
 export function CustomerOrdersView({
   orders,
   variants,
+  couriers,
   role,
 }: {
   orders: Order[]
   variants: OperationsData['variants']
+  couriers: OperationsData['couriers']
   role: string
 }) {
   const router = useRouter()
   const [pendingOrder, setPendingOrder] = useState('')
   const [error, setError] = useState('')
   const [addingTikTok, setAddingTikTok] = useState(false)
+  const [tiktokProvince, setTiktokProvince] = useState('')
+  const [tiktokCity, setTiktokCity] = useState('')
   const [tiktokLines, setTikTokLines] = useState([{ key: 0, variantId: variants[0]?.id ?? '' }])
   const pendingRef = useRef(false)
   const canReview = ['sales', 'manager', 'administrator'].includes(role)
@@ -78,6 +83,8 @@ export function CustomerOrdersView({
       formElement.reset()
       setAddingTikTok(false)
       setTikTokLines([{ key: 0, variantId: variants[0]?.id ?? '' }])
+      setTiktokProvince('')
+      setTiktokCity('')
       router.refresh()
     } catch (createError) {
       setError(
@@ -126,6 +133,8 @@ export function CustomerOrdersView({
     order: Order,
     reason: string,
     items: Array<{ orderItemId: string; quantity: number }>,
+    condition: string,
+    customerMessage: string,
   ) {
     if (pendingRef.current) return
     if (!items.length) {
@@ -143,6 +152,8 @@ export function CustomerOrdersView({
           action: 'customer-return-create',
           orderId: order.id,
           reason,
+          condition,
+          customerMessage,
           items,
         }),
       })
@@ -162,6 +173,7 @@ export function CustomerOrdersView({
     const formData = new FormData(event.currentTarget)
     void transition(order, action, {
       reason: String(formData.get('reason') ?? ''),
+      courierId: String(formData.get('courierId') ?? ''),
       courierName: String(formData.get('courierName') ?? ''),
       trackingNumber: String(formData.get('trackingNumber') ?? ''),
     })
@@ -209,7 +221,7 @@ export function CustomerOrdersView({
           <div className="ops-tiktok-fields">
             <label>
               <span>TikTok order reference</span>
-              <input maxLength={120} name="externalReference" required />
+              <input maxLength={120} name="externalReference" placeholder="Auto-generated if blank" />
             </label>
             <label>
               <span>Customer name</span>
@@ -224,24 +236,56 @@ export function CustomerOrdersView({
               <input autoComplete="tel" maxLength={40} name="customerPhone" required />
             </label>
             <label>
-              <span>Recipient name</span>
-              <input autoComplete="name" maxLength={120} name="recipientName" required />
-            </label>
-            <label>
-              <span>Delivery phone</span>
-              <input autoComplete="tel" maxLength={40} name="shippingPhone" required />
-            </label>
-            <label>
               <span>Province</span>
-              <input autoComplete="address-level1" maxLength={100} name="province" required />
+              <select
+                autoComplete="address-level1"
+                name="province"
+                onChange={(event) => {
+                  setTiktokProvince(event.target.value)
+                  setTiktokCity('')
+                }}
+                required
+                value={tiktokProvince}
+              >
+                <option value="">-- Province --</option>
+                {provinces.map((province, index) => (
+                  <option key={`${province.code}-${index}`} value={province.name}>
+                    {province.name}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               <span>City / municipality</span>
-              <input autoComplete="address-level2" maxLength={100} name="city" required />
+              <select
+                autoComplete="address-level2"
+                name="city"
+                onChange={(event) => setTiktokCity(event.target.value)}
+                required
+                value={tiktokCity}
+              >
+                <option value="">-- City / Municipality --</option>
+                {citiesForProvince(tiktokProvince).map((city, index) => (
+                  <option key={`${city.code}-${index}`} value={city.name}>
+                    {city.name}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               <span>Barangay</span>
-              <input maxLength={100} name="barangay" required />
+              {barangaysForCity(tiktokProvince, tiktokCity).length ? (
+                <select defaultValue="" name="barangay" required>
+                  <option value="">-- Barangay --</option>
+                  {barangaysForCity(tiktokProvince, tiktokCity).map((barangay, index) => (
+                    <option key={`${barangay}-${index}`} value={barangay}>
+                      {barangay}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input maxLength={100} name="barangay" required />
+              )}
             </label>
             <label className="ops-tiktok-address-wide">
               <span>Street address</span>
@@ -264,6 +308,19 @@ export function CustomerOrdersView({
                 <option value="maribank">MariBank</option>
               </select>
             </label>
+          </div>
+          <div className="ops-tiktok-recipient">
+            <h4>Delivery recipient</h4>
+            <div className="ops-tiktok-fields">
+              <label>
+                <span>Recipient name</span>
+                <input autoComplete="name" maxLength={120} name="recipientName" required />
+              </label>
+              <label>
+                <span>Delivery phone</span>
+                <input autoComplete="tel" maxLength={40} name="shippingPhone" required />
+              </label>
+            </div>
           </div>
           <div className="ops-tiktok-lines">
             {tiktokLines.map((line, index) => (
@@ -477,16 +534,40 @@ export function CustomerOrdersView({
                       <form onSubmit={(event) => submitWithFields(event, order, 'handoff')}>
                         <label>
                           <span>Courier</span>
-                          <input
-                            autoComplete="organization"
-                            maxLength={120}
-                            name="courierName"
-                            required
-                          />
+                          {couriers.length ? (
+                            <select
+                              defaultValue={couriers.find((courier) => courier.isDefault)?.id ?? couriers[0]?.id ?? ''}
+                              name="courierId"
+                              required
+                            >
+                              {couriers.map((courier) => (
+                                <option
+                                  disabled={!courier.active}
+                                  key={courier.id}
+                                  value={courier.id}
+                                >
+                                  {courier.name}
+                                  {courier.active ? '' : ' (inactive)'}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              autoComplete="organization"
+                              maxLength={120}
+                              name="courierName"
+                              placeholder="Courier name"
+                              required
+                            />
+                          )}
                         </label>
                         <label>
                           <span>Tracking number</span>
-                          <input maxLength={160} name="trackingNumber" required />
+                          <input
+                            maxLength={160}
+                            name="trackingNumber"
+                            placeholder="Leave blank to auto-generate"
+                          />
                         </label>
                         <button className="primary-button" disabled={busy} type="submit">
                           {busy && (
@@ -553,12 +634,33 @@ export function CustomerOrdersView({
                                   quantity: Number(form.get(`return-${item.id}`) ?? 0),
                                 }))
                                 .filter((item) => item.quantity > 0)
-                              void createReturn(order, String(form.get('reason') ?? ''), items)
+                              void createReturn(
+                                order,
+                                String(form.get('reason') ?? ''),
+                                items,
+                                String(form.get('condition') ?? 'other'),
+                                String(form.get('customerMessage') ?? ''),
+                              )
                             }}
                           >
                             <label>
                               <span>Reason</span>
                               <input maxLength={500} name="reason" required />
+                            </label>
+                            <label>
+                              <span>Item condition</span>
+                              <select defaultValue="other" name="condition">
+                                <option value="new">New / unused</option>
+                                <option value="damaged">Damaged</option>
+                                <option value="wrong_item">Wrong item</option>
+                                <option value="scam">Scam / counterfeit</option>
+                                <option value="missing_parts">Missing parts</option>
+                                <option value="other">Other</option>
+                              </select>
+                            </label>
+                            <label>
+                              <span>Message from customer (optional)</span>
+                              <input maxLength={500} name="customerMessage" />
                             </label>
                             {order.items.map((item) => (
                               <label key={item.id}>
@@ -661,6 +763,36 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
     }
   }
 
+  async function simpleAction(
+    returnRecord: OrderReturns[number],
+    action: 'advance' | 'receive',
+    nextStatus?: string,
+  ) {
+    if (lock.current) return
+    lock.current = true
+    setPendingId(returnRecord.id)
+    setError('')
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: `customer-return-${action}`,
+          returnId: returnRecord.id,
+          nextStatus,
+        }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to update this return.')
+      router.refresh()
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : 'Unable to update this return.')
+    } finally {
+      lock.current = false
+      setPendingId('')
+    }
+  }
+
   return (
     <section className="surface">
       <header className="ops-order-list-heading">
@@ -685,6 +817,19 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
             (sum, line) => sum + line.quantityApproved * line.unitPrice,
             0,
           )
+          const returnChain = [
+            'approved',
+            'picked_up',
+            'in_transit_to_port',
+            'in_transit',
+            'heading_to_destination',
+            'out_for_return',
+          ]
+          const chainIndex = returnChain.indexOf(item.status)
+          const nextStep =
+            chainIndex >= 0 && chainIndex < returnChain.length - 1
+              ? returnChain[chainIndex + 1]
+              : null
           return (
             <article className="ops-customer-order" id={`return-${item.id}`} key={item.id}>
               <header className="ops-customer-order-heading">
@@ -693,7 +838,8 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
                     {item.number} · {item.orderNumber}
                   </strong>
                   <span>
-                    {date(item.requestedAt)} · {item.reason}
+                    {date(item.requestedAt)} · {item.condition.replaceAll('_', ' ')} ·{' '}
+                    {item.resolution} · {item.reason}
                   </span>
                 </div>
                 <span className="ops-order-status" data-status={item.status}>
@@ -714,6 +860,9 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
               </div>
               {item.decisionNote && (
                 <p className="ops-delivery-date">Decision: {item.decisionNote}</p>
+              )}
+              {item.customerMessage && (
+                <p className="ops-delivery-date">Customer message: {item.customerMessage}</p>
               )}
               <div className="ops-customer-order-actions">
                 {item.status === 'pending_review' && canDecide && (
@@ -852,6 +1001,30 @@ export function CustomerReturnsView({ returns, role }: { returns: OrderReturns; 
                   </span>
                 )}
               </div>
+              {(canInspect || canDecide) && (
+                <div className="ops-customer-order-actions">
+                  {nextStep && (
+                    <button
+                      className="secondary-button"
+                      disabled={busy}
+                      onClick={() => void simpleAction(item, 'advance', nextStep)}
+                      type="button"
+                    >
+                      Advance to {nextStep.replaceAll('_', ' ')}
+                    </button>
+                  )}
+                  {canInspect && (
+                    <button
+                      className="primary-button"
+                      disabled={busy}
+                      onClick={() => void simpleAction(item, 'receive')}
+                      type="button"
+                    >
+                      Received → restock
+                    </button>
+                  )}
+                </div>
+              )}
             </article>
           )
         })

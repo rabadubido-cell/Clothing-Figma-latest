@@ -45,6 +45,7 @@ export const adminSections = [
   'inventory',
   'materials-production',
   'warehouses',
+  'couriers',
   'sales-returns',
   'suppliers',
   'purchase-orders',
@@ -58,16 +59,15 @@ export const adminSections = [
 export type AdminSection = (typeof adminSections)[number]
 
 const roleSections: Record<StaffRole, readonly AdminSection[]> = {
-  administrator: adminSections.filter(
-    (section) => section !== 'materials-production' && section !== 'warehouses',
-  ),
-  manager: adminSections.filter(
-    (section) => !['users', 'materials-production', 'warehouses'].includes(section),
-  ),
+  administrator: adminSections,
+  manager: adminSections.filter((section) => section !== 'users'),
   inventory: [
     'dashboard',
     'products',
     'inventory',
+    'materials-production',
+    'warehouses',
+    'couriers',
     'sales-returns',
     'suppliers',
     'purchase-orders',
@@ -86,8 +86,16 @@ const roleSections: Record<StaffRole, readonly AdminSection[]> = {
     'reports',
     'integrations',
   ],
-  sales: ['dashboard', 'products', 'inventory', 'sales-returns', 'reports', 'integrations'],
-  production: ['dashboard', 'products', 'inventory', 'reports', 'scan'],
+  sales: ['dashboard', 'products', 'inventory', 'couriers', 'sales-returns', 'reports', 'integrations'],
+  production: [
+    'dashboard',
+    'products',
+    'inventory',
+    'materials-production',
+    'warehouses',
+    'reports',
+    'scan',
+  ],
 }
 
 export function canAccessSection(role: StaffRole, section: string): section is AdminSection {

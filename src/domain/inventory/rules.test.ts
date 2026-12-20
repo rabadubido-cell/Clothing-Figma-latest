@@ -5,6 +5,7 @@ import {
   cancelSale,
   movementClass,
   receivePurchaseOrderItem,
+  reorderPointFor,
   requireRole,
   returnSaleItem,
   suggestedOrderQuantity,
@@ -76,9 +77,14 @@ describe('explainable inventory analysis', () => {
     ).toBe(8)
   })
 
+  it('computes ROP from velocity, lead time, and safety stock', () => {
+    expect(reorderPointFor({ unitsSold30Days: 30, leadTimeDays: 12, safetyStock: 4 })).toBe(16)
+  })
+
   it('uses documented 30-day movement thresholds', () => {
-    expect(movementClass(10)).toBe('fast-moving')
-    expect(movementClass(3)).toBe('normal')
-    expect(movementClass(2)).toBe('slow-moving')
+    expect(movementClass(61)).toBe('fast-moving')
+    expect(movementClass(60)).toBe('normal')
+    expect(movementClass(15)).toBe('normal')
+    expect(movementClass(14)).toBe('slow-moving')
   })
 })

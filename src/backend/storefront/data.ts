@@ -224,7 +224,7 @@ export async function getCustomerWishlistProductIds(authId: string) {
 }
 
 export async function getCustomerAccountData(authId: string) {
-  const [addressRows, orderRows] = await Promise.all([
+  const [addressRows, orderRows, returnRows] = await Promise.all([
     sql<
       {
         id: string | number
@@ -257,6 +257,7 @@ export async function getCustomerAccountData(authId: string) {
         courier_name: string | null
         tracking_number: string | null
         items: Array<{
+          id: string
           productName: string
           sku: string
           size: string
@@ -277,6 +278,7 @@ export async function getCustomerAccountData(authId: string) {
         o.tracking_number,
         coalesce((
           select json_agg(json_build_object(
+            'id', i.order_item_id,
             'productName', i.product_name,
             'sku', i.sku,
             'size', i.size,
@@ -292,6 +294,62 @@ export async function getCustomerAccountData(authId: string) {
       where o.customer_auth_id = ${authId}::uuid
       order by o.created_at desc
       limit 100
+    `,
+    sql<
+      {
+        id: string | number
+        number: string
+        orderNumber: string
+        status: string
+        condition: string
+        resolution: string
+        reason: string
+        customerMessage: string | null
+        requestedAt: Date | string
+        refundAmount: number | string
+        items: Array<{
+          productName: string
+          sku: string
+          size: string
+          color: string
+          quantityRequested: number
+          quantityApproved: number
+          quantityReceived: number
+          quantityResalable: number
+        }>
+      }[]
+    >`
+      select
+        r.return_id as id,
+        r.return_number as number,
+        o.order_number as "orderNumber",
+        r.status,
+        r.condition,
+        r.resolution,
+        r.reason,
+        r.customer_message as "customerMessage",
+        r.requested_at as "requestedAt",
+        r.refund_amount as "refundAmount",
+        coalesce((
+          select json_agg(json_build_object(
+            'productName', oi.product_name,
+            'sku', oi.sku,
+            'size', oi.size,
+            'color', oi.color,
+            'quantityRequested', ri.quantity_requested,
+            'quantityApproved', ri.quantity_approved,
+            'quantityReceived', ri.quantity_received,
+            'quantityResalable', ri.quantity_resalable
+          ) order by ri.return_item_id)
+          from public.customer_return_items ri
+          join public.customer_order_items oi on oi.order_item_id = ri.order_item_id
+          where ri.return_id = r.return_id
+        ), '[]'::json) as items
+      from public.customer_return_requests r
+      join public.customer_orders o on o.order_id = r.order_id
+      where r.requested_by_customer = ${authId}::uuid
+      order by r.requested_at desc, r.return_id desc
+      limit 50
     `,
   ])
 
@@ -323,6 +381,25 @@ export async function getCustomerAccountData(authId: string) {
         unitPrice: Number(item.unitPrice),
       })),
     })),
+    returns: returnRows.map((entry) => ({
+      id: String(entry.id),
+      number: entry.number,
+      orderNumber: entry.orderNumber,
+      status: entry.status,
+      condition: entry.condition,
+      resolution: entry.resolution,
+      reason: entry.reason,
+      customerMessage: entry.customerMessage,
+      requestedAt: new Date(entry.requestedAt).toISOString(),
+      refundAmount: Number(entry.refundAmount),
+      items: entry.items.map((line) => ({
+        ...line,
+        quantityRequested: Number(line.quantityRequested),
+        quantityApproved: Number(line.quantityApproved),
+        quantityReceived: Number(line.quantityReceived),
+        quantityResalable: Number(line.quantityResalable),
+      })),
+    })),
   }
 }
 
@@ -343,4 +420,87 @@ export async function getConfiguredShippingProvinces() {
     zone: row.zone,
     fee: Number(row.fee),
   }))
+}
+
+export async function getStorefrontProduct(productId: string) {
+  const rows = await sql<
+    {
+      id: string | number
+      name: string
+      category: string
+      audience: string | null
+      description: string
+      variants: Array<{
+        id: string
+        sku: string
+        price: number
+        available: number
+        color: string
+        size: string
+        sizeSystem: string
+        equivalents: Record<string, string>
+      }>
+    }[]
+  >`
+    select
+      p.product_id as id,
+      p.product_name as name,
+      coalesce(c.category_name, 'Uncategorized') as category,
+      to_jsonb(p)->>'audience' as audience,
+      p.description,
+      json_agg(json_build_object(
+        'id', v.variant_id::text,
+        'sku', v.sku,
+        'price', v.price,
+        'available', greatest(
+          coalesce(i.quantity_on_hand, 0) - coalesce((
+            select sum(oi.quantity)
+            from public.customer_order_items oi
+            join public.customer_orders o on o.order_id = oi.order_id
+            where oi.variant_id = v.variant_id
+              and o.status in ('pending_review', 'accepted', 'preparing')
+          ), 0),
+          0
+        ),
+        'color', color.color_name,
+        'size', size.size_name,
+        'sizeSystem', size.size_system,
+        'equivalents', coalesce((
+          select json_object_agg(eq.size_system, equivalent.size_name)
+          from public.product_size_equivalents eq
+          join public.sizes equivalent on equivalent.size_id = eq.size_id
+          where eq.product_size_id = ps.product_size_id
+        ), '{}'::json)
+      )) as variants
+    from public.products p
+    join public.product_variants v on v.product_id = p.product_id and v.active = true
+    join public.product_sizes ps on ps.product_size_id = v.product_size_id
+    join public.sizes size on size.size_id = ps.size_id
+    join public.colors color on color.color_id = v.color_id
+    left join public.inventory i on i.variant_id = v.variant_id
+    left join public.categories c on c.category_id = p.category_id
+    where p.product_id = ${Number(productId)}
+    group by p.product_id, p.product_name, c.category_name, to_jsonb(p)->>'audience', p.description
+  `
+
+  if (!rows.length) throw new Error('Product not found')
+
+  const row = rows[0]
+  return {
+    id: String(row.id),
+    name: row.name,
+    category: row.category,
+    audience: row.audience ?? null,
+    description: row.description ?? '',
+    variants: (row.variants ?? []).map((variant) => ({
+      id: String(variant.id),
+      sku: variant.sku,
+      price: Number(variant.price),
+      available: Number(variant.available),
+      color: variant.color,
+      size: variant.size,
+      sizeSystem: variant.sizeSystem,
+      equivalents: variant.equivalents,
+    })),
+  }
 }

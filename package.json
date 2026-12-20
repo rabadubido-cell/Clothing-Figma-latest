@@ -1,13 +1,14 @@
 {
-  "name": "figma-make-app",
+  "name": "threadline-operations",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
-    "build": "NODE_OPTIONS=--no-deprecation next build",
-    "start": "NODE_OPTIONS=--no-deprecation next start",
+    "build": "node --no-deprecation ./node_modules/next/dist/bin/next build && node scripts/prepare-standalone.mjs",
+    "start": "node --no-deprecation --env-file-if-exists=.env .next/standalone/server.js",
     "format": "oxfmt",
+    "replay-schema": "node scripts/replay-schema.mjs",
     "test": "vitest run"
   },
   "dependencies": {

@@ -29,6 +29,13 @@ import {
   type SizeSystem,
 } from '@/domain/catalog/sizing'
 import { createSupabaseAdminClient } from '@/lib/supabase'
+import {
+  getIntegrationReadiness,
+  integrationProviders,
+  type IntegrationProvider,
+} from '@/backend/integrations/config'
+import { processEmailOutboxBatch } from '@/backend/integrations/email-outbox'
+import { isCityInProvince } from '@/philippine-address-data'
 
 type Input = Record<string, unknown>
 
@@ -119,6 +126,10 @@ export async function handleOperation(request: Request) {
           return inspectCustomerReturn(input, user, tx)
         case 'customer-return-refund':
           return refundCustomerReturn(input, user, tx)
+        case 'customer-return-advance':
+          return advanceCustomerReturn(input, user, tx)
+        case 'customer-return-receive':
+          return receiveCustomerReturn(input, user, tx)
         case 'purchase-order-decision':
           return decidePurchaseOrder(input, user, tx)
         case 'receive-purchase-order-item':
@@ -135,6 +146,8 @@ export async function handleOperation(request: Request) {
           return createSupplierProduct(input, user, tx)
         case 'update-product':
           return updateProduct(input, user, tx)
+        case 'get-product':
+          return getProduct(input, user, tx)
         case 'create-category':
           return createCategory(input, user, tx)
         case 'create-size':
@@ -145,6 +158,8 @@ export async function handleOperation(request: Request) {
           return createVariant(input, user, tx)
         case 'create-product-variants':
           return createProductVariants(input, user, tx)
+        case 'sync-product-variants':
+          return syncProductVariants(input, user, tx)
         case 'update-variant':
           return updateVariant(input, user, tx)
         case 'create-supplier':
@@ -169,6 +184,76 @@ export async function handleOperation(request: Request) {
           return updateUserAccount(input, user, tx)
         case 'delete-user':
           return deleteUserAccount(input, user, tx)
+        case 'create-warehouse':
+          return createWarehouse(input, user, tx)
+        case 'set-warehouse-default':
+          return setWarehouseDefault(input, user, tx)
+        case 'set-warehouse-active':
+          return setWarehouseActive(input, user, tx)
+        case 'update-warehouse':
+          return updateWarehouse(input, user, tx)
+        case 'delete-warehouse':
+          return deleteWarehouse(input, user, tx)
+        case 'create-courier':
+          return createCourier(input, user, tx)
+        case 'update-courier':
+          return updateCourier(input, user, tx)
+        case 'set-courier-default':
+          return setCourierDefault(input, user, tx)
+        case 'set-courier-active':
+          return setCourierActive(input, user, tx)
+        case 'delete-courier':
+          return deleteCourier(input, user, tx)
+        case 'create-plan':
+          return createPlan(input, user, tx)
+        case 'delete-plan':
+          return deletePlan(input, user, tx)
+        case 'create-transfer':
+          return createTransfer(input, user, tx)
+        case 'ship-transfer':
+          return shipTransfer(input, user, tx)
+        case 'receive-transfer':
+          return receiveTransfer(input, user, tx)
+        case 'cancel-transfer':
+          return cancelTransfer(input, user, tx)
+        case 'create-material':
+          return createMaterial(input, user, tx)
+        case 'receive-material':
+          return receiveMaterial(input, user, tx)
+        case 'adjust-material':
+          return adjustMaterial(input, user, tx)
+        case 'create-work-order':
+          return createWorkOrder(input, user, tx)
+        case 'transition-work-order':
+          return transitionWorkOrder(input, user, tx)
+        case 'set-integration-connection':
+          return setIntegrationConnection(input, user, tx)
+        case 'create-integration-connection':
+          return createIntegrationConnection(input, user, tx)
+        case 'update-integration-connection':
+          return updateIntegrationConnection(input, user, tx)
+        case 'test-integration-connection':
+          return testIntegrationConnection(input, user, tx)
+        case 'retry-webhook-event':
+          return retryWebhookEvent(input, user, tx)
+        case 'upsert-channel-mapping':
+          return upsertChannelMapping(input, user, tx)
+        case 'delete-channel-mapping':
+          return deleteChannelMapping(input, user, tx)
+        case 'process-email-outbox':
+          return processEmailOutbox(input, user, tx)
+        case 'calculate-landing-cost':
+          const baseCost = Number(optionalText(input, 'baseCost')) || 0
+          const shipping = Number(optionalText(input, 'shipping')) || 0
+          const tariffs = Number(optionalText(input, 'tariffs')) || 0
+          const handling = Number(optionalText(input, 'handling')) || 0
+          const quantity = Number(optionalText(input, 'quantity')) || 1
+          const totalLandingCost = baseCost + shipping + tariffs + handling
+          const costPerUnit = totalLandingCost / quantity
+          return {
+            totalLandingCost,
+            costPerUnit,
+          }
         default:
           throw new BusinessRuleError('Unknown operation.')
       }
@@ -231,7 +316,20 @@ type VariantRow = {
   safety_stock: number
 }
 
-async function loadVariant(tx: Tx, key: string): Promise<VariantRow> {
+// The migration seeds MAIN as warehouse 1; requests without a warehouse use it.
+const DEFAULT_WAREHOUSE_ID = 1
+
+function warehouseIdFor(input: Input) {
+  const value = input.warehouseId
+  if (value === undefined || value === null || value === '') return DEFAULT_WAREHOUSE_ID
+  return positiveId(value, 'warehouse')
+}
+
+async function loadVariant(
+  tx: Tx,
+  key: string,
+  warehouseId = DEFAULT_WAREHOUSE_ID,
+): Promise<VariantRow> {
   const trimmed = key.trim()
   const numeric = Number(trimmed)
   const byId = Number.isInteger(numeric) && String(numeric) === trimmed
@@ -249,7 +347,8 @@ async function loadVariant(tx: Tx, key: string): Promise<VariantRow> {
       coalesce(i.safety_stock, 5) as safety_stock
     from public.product_variants v
     join public.products p on p.product_id = v.product_id
-    left join public.inventory i on i.variant_id = v.variant_id
+    left join public.inventory i
+      on i.variant_id = v.variant_id and i.warehouse_id = ${warehouseId}
     where ${condition}
     limit 1
     for update of v
@@ -259,34 +358,48 @@ async function loadVariant(tx: Tx, key: string): Promise<VariantRow> {
   return variant
 }
 
-/** Locks (or creates) the inventory row for a variant inside the transaction. */
-async function lockStock(tx: Tx, variantId: number): Promise<number> {
-  const updated = await tx<{ quantity_on_hand: number }[]>`
-    insert into public.inventory (variant_id, quantity_on_hand)
-    values (${variantId}, 0)
-    on conflict (variant_id) do nothing
+/** Locks (or creates) the inventory row for a variant in one warehouse. */
+async function lockStock(
+  tx: Tx,
+  variantId: number,
+  warehouseId = DEFAULT_WAREHOUSE_ID,
+): Promise<number> {
+  await tx`
+    insert into public.inventory (variant_id, warehouse_id, quantity_on_hand)
+    values (${variantId}, ${warehouseId}, 0)
+    on conflict (variant_id, warehouse_id) do nothing
   `
-  void updated
   const rows = await tx<{ quantity_on_hand: number }[]>`
     select quantity_on_hand from public.inventory
-    where variant_id = ${variantId}
+    where variant_id = ${variantId} and warehouse_id = ${warehouseId}
     for update
   `
   return Number(rows[0].quantity_on_hand)
 }
 
+type StockMovementType =
+  | 'SALE'
+  | 'CANCELLATION'
+  | 'RETURN'
+  | 'RECEIPT'
+  | 'ADJUSTMENT'
+  | 'TRANSFER_OUT'
+  | 'TRANSFER_IN'
+  | 'PRODUCTION'
+
 async function saveStock(
   tx: Tx,
   variantId: number,
-  type: 'SALE' | 'CANCELLATION' | 'RETURN' | 'RECEIPT' | 'ADJUSTMENT',
+  warehouseId: number,
+  type: StockMovementType,
   quantity: number,
   remarks: string,
   userId: string,
 ) {
   await tx`
     insert into public.inventory_transactions
-      (variant_id, user_id, transaction_type, quantity, remarks)
-    values (${variantId}, ${userId}::uuid, ${type}, ${quantity}, ${remarks})
+      (variant_id, warehouse_id, user_id, transaction_type, quantity, remarks)
+    values (${variantId}, ${warehouseId}, ${userId}::uuid, ${type}, ${quantity}, ${remarks})
   `
 }
 
@@ -297,15 +410,24 @@ async function adjustInventory(
 ) {
   requireRole(user!.role as StaffRole, ['inventory', 'manager'])
   const variantId = text(input, 'variantId')
+  const warehouseId = warehouseIdFor(input)
   const change = integer(input, 'change')
   const reason = text(input, 'reason')
   const reference = text(input, 'reference')
 
-  const variant = await loadVariant(tx, variantId)
-  const current = await lockStock(tx, variant.variant_id)
+  const variant = await loadVariant(tx, variantId, warehouseId)
+  const current = await lockStock(tx, variant.variant_id, warehouseId)
   const balance = adjustStock(current, change, reason)
-  await saveStock(tx, variant.variant_id, 'ADJUSTMENT', change, remark(reason, reference), user!.id)
-  return { variantId, balance }
+  await saveStock(
+    tx,
+    variant.variant_id,
+    warehouseId,
+    'ADJUSTMENT',
+    change,
+    remark(reason, reference),
+    user!.id,
+  )
+  return { variantId, warehouseId: String(warehouseId), balance }
 }
 
 async function recordSale(input: Input, user: Awaited<ReturnType<typeof getCurrentUser>>, tx: Tx) {
@@ -329,6 +451,7 @@ async function recordSale(input: Input, user: Awaited<ReturnType<typeof getCurre
 
   const orderReference = text(input, 'orderReference')
   const channel = text(input, 'channel')
+  const warehouseId = warehouseIdFor(input)
   const soldAt =
     typeof input.soldAt === 'string' && input.soldAt ? input.soldAt : new Date().toISOString()
 
@@ -339,36 +462,51 @@ async function recordSale(input: Input, user: Awaited<ReturnType<typeof getCurre
 
   const variantByKey = new Map<string, VariantRow>()
   for (const key of [...new Set(items.map((item) => item.variantId))].sort()) {
-    variantByKey.set(key, await loadVariant(tx, key))
+    variantByKey.set(key, await loadVariant(tx, key, warehouseId))
   }
-  const variants = items.map((item) => variantByKey.get(item.variantId)!)
-  for (const [index, item] of items.entries()) {
-    applySale(variants[index].stock, item.quantity)
+  const requestedByVariant = new Map<string, number>()
+  for (const item of items) {
+    requestedByVariant.set(
+      item.variantId,
+      (requestedByVariant.get(item.variantId) ?? 0) + item.quantity,
+    )
+  }
+  for (const [key, quantity] of requestedByVariant) {
+    applySale(variantByKey.get(key)!.stock, quantity)
   }
   const total = items.reduce((sum, item, index) => sum + item.quantity * item.unitPrice, 0)
 
   const saleRows = await tx<{ sale_id: number }[]>`
-    insert into public.sales (order_reference, channel, user_id, sale_date, total_amount, status)
-    values (${orderReference}, ${channel}, ${user!.id}::uuid, ${soldAt}, ${total}, 'Completed')
+    insert into public.sales
+      (order_reference, channel, user_id, sale_date, total_amount, status, warehouse_id)
+    values
+      (${orderReference}, ${channel}, ${user!.id}::uuid, ${soldAt}, ${total}, 'Completed',
+       ${warehouseId})
     returning sale_id
   `
   const saleId = saleRows[0].sale_id
-
-  for (const [index, item] of items.entries()) {
+  for (const item of items) {
     await tx`
       insert into public.sale_items (sale_id, variant_id, quantity, unit_price)
-      values (${saleId}, ${variants[index].variant_id}, ${item.quantity}, ${item.unitPrice})
+      values (
+        ${saleId}, ${variantByKey.get(item.variantId)!.variant_id}, ${item.quantity},
+        ${item.unitPrice}
+      )
     `
+  }
+  for (const item of items) {
+    const variant = variantByKey.get(item.variantId)!
     await saveStock(
       tx,
-      variants[index].variant_id,
+      variant.variant_id,
+      warehouseId,
       'SALE',
       -item.quantity,
       remark(`Sold via ${channel}`, orderReference),
       user!.id,
     )
   }
-  return { saleId: String(saleId), orderReference, total }
+  return { saleId: String(saleId), orderReference, warehouseId: String(warehouseId), total }
 }
 
 async function cancelRecordedSale(
@@ -385,9 +523,10 @@ async function cancelRecordedSale(
       sale_id: number
       order_reference: string
       status: string
+      warehouse_id: number
     }[]
   >`
-    select sale_id, order_reference, status
+    select sale_id, order_reference, status, warehouse_id
     from public.sales
     where sale_id = ${saleId}
     for update
@@ -408,12 +547,13 @@ async function cancelRecordedSale(
     const returned = await returnedQuantityForLine(tx, line.sale_item_id)
     const restore = line.quantity - returned
     if (restore <= 0) continue
-    const variant = await loadVariant(tx, String(line.variant_id))
-    const current = await lockStock(tx, variant.variant_id)
+    const variant = await loadVariant(tx, String(line.variant_id), sale.warehouse_id)
+    const current = await lockStock(tx, variant.variant_id, sale.warehouse_id)
     cancelSale(current, restore, 'completed')
     await saveStock(
       tx,
       variant.variant_id,
+      sale.warehouse_id,
       'CANCELLATION',
       restore,
       remark('Sale cancelled', sale.order_reference),
@@ -454,8 +594,8 @@ async function returnRecordedItem(
   const line = lines[0]
   if (!line) throw new BusinessRuleError('That sale line was not found.')
 
-  const sales = await tx<{ order_reference: string; status: string }[]>`
-    select order_reference, status
+  const sales = await tx<{ order_reference: string; status: string; warehouse_id: number }[]>`
+    select order_reference, status, warehouse_id
     from public.sales
     where sale_id = ${line.sale_id}
     for update
@@ -469,12 +609,13 @@ async function returnRecordedItem(
   const quantity = integer(input, 'quantity')
   const reason = optionalText(input, 'reason') ?? 'Product return'
   const returned = await returnedQuantityForLine(tx, saleItemId)
-  const variant = await loadVariant(tx, String(line.variant_id))
-  const current = await lockStock(tx, variant.variant_id)
+  const variant = await loadVariant(tx, String(line.variant_id), sale.warehouse_id)
+  const current = await lockStock(tx, variant.variant_id, sale.warehouse_id)
   const next = returnSaleItem(current, line.quantity, returned, quantity)
   await saveStock(
     tx,
     variant.variant_id,
+    sale.warehouse_id,
     'RETURN',
     quantity,
     remark(reason, `SALE_ITEM:${saleItemId}`),
@@ -542,12 +683,16 @@ async function transitionCustomerOrderStatus(
     {
       order_id: number
       order_number: string
+      customer_name: string
+      customer_email: string
       status: string
       payment_status: string
       total_amount: string | number
+      warehouse_id: number
     }[]
   >`
-    select order_id, order_number, status, payment_status, total_amount
+    select order_id, order_number, customer_name, customer_email, status, payment_status,
+      total_amount, warehouse_id
     from public.customer_orders
     where order_id = ${orderId}
     for update
@@ -565,8 +710,26 @@ async function transitionCustomerOrderStatus(
   if (reason && reason.length > 300) {
     throw new BusinessRuleError('Order notes must be 300 characters or fewer.')
   }
-  const courierName = action === 'handoff' ? text(input, 'courierName') : null
-  const trackingNumber = action === 'handoff' ? text(input, 'trackingNumber') : null
+  let courierName: string | null = null
+  let trackingNumber: string | null = null
+  if (action === 'handoff') {
+    const courierId = optionalText(input, 'courierId')
+    let prefix = 'TRK'
+    if (courierId) {
+      const couriers = await tx<{ courier_name: string; tracking_prefix: string }[]>`
+        select courier_name, tracking_prefix
+        from public.couriers
+        where courier_id = ${positiveId(courierId, 'courier')}
+      `
+      if (!couriers[0]) throw new BusinessRuleError('Choose a valid courier.')
+      courierName = couriers[0].courier_name
+      prefix = couriers[0].tracking_prefix
+    } else {
+      courierName = text(input, 'courierName')
+    }
+    trackingNumber =
+      optionalText(input, 'trackingNumber') ?? (await generateTrackingNumber(tx, prefix))
+  }
 
   if (action === 'handoff') {
     const lines = await tx<{ variant_id: number; quantity: number }[]>`
@@ -578,17 +741,31 @@ async function transitionCustomerOrderStatus(
     `
     if (!lines.length) throw new BusinessRuleError('This order has no items to hand off.')
     for (const line of lines) {
-      const current = await lockStock(tx, line.variant_id)
+      const current = await lockStock(tx, line.variant_id, order.warehouse_id)
       applySale(current, line.quantity)
       await saveStock(
         tx,
         line.variant_id,
+        order.warehouse_id,
         'SALE',
         -line.quantity,
         remark(`Customer order handed to courier`, order.order_number),
         user!.id,
       )
     }
+    const shipments = await tx<{ shipment_id: number }[]>`
+      insert into public.shipments
+        (order_id, external_shipment_id, waybill_number, courier_name, tracking_number, status)
+      values (
+        ${orderId}, ${`ORDER-${order.order_number}`}, ${trackingNumber}, ${courierName},
+        ${trackingNumber}, 'in_transit'
+      )
+      returning shipment_id
+    `
+    await tx`
+      insert into public.shipment_events (shipment_id, status, description)
+      values (${shipments[0].shipment_id}, 'in_transit', ${`Handed to ${courierName}`})
+    `
   }
 
   const refundDue = (action === 'reject' || action === 'cancel') && order.payment_status === 'paid'
@@ -606,6 +783,20 @@ async function transitionCustomerOrderStatus(
       updated_at = now()
     where order_id = ${orderId}
   `
+  if (action === 'deliver') {
+    const delivered = await tx<{ shipment_id: number }[]>`
+      update public.shipments
+      set status = 'delivered', updated_at = now()
+      where order_id = ${orderId} and status <> 'delivered'
+      returning shipment_id
+    `
+    if (delivered[0]) {
+      await tx`
+        insert into public.shipment_events (shipment_id, status, description)
+        values (${delivered[0].shipment_id}, 'delivered', 'Order marked delivered')
+      `
+    }
+  }
   await tx`
     insert into public.customer_order_events
       (order_id, from_status, to_status, actor_type, actor_staff_id, note)
@@ -626,6 +817,27 @@ async function transitionCustomerOrderStatus(
       'customer_order', ${orderId}, ${user!.id}::uuid
     )
   `
+  if (['accepted', 'in_transit', 'delivered', 'cancelled', 'rejected'].includes(nextStatus)) {
+    const subject =
+      nextStatus === 'accepted'
+        ? `Order ${order.order_number} accepted`
+        : nextStatus === 'in_transit'
+          ? `Order ${order.order_number} is on the way`
+          : nextStatus === 'delivered'
+            ? `Order ${order.order_number} delivered`
+            : `Order ${order.order_number} ${nextStatus}`
+    await tx`
+      insert into public.email_outbox
+        (to_email, subject, body_text, template, related_entity_type, related_entity_id, dedupe_key)
+      values (
+        ${order.customer_email}, ${subject},
+        ${`Hi ${order.customer_name}, your Threadline order ${order.order_number} is now ${nextStatus.replaceAll('_', ' ')}.`},
+        ${`order_${nextStatus}`}, 'customer_order', ${String(orderId)},
+        ${`order:${orderId}:${nextStatus}`}
+      )
+      on conflict (dedupe_key) do nothing
+    `
+  }
   return {
     orderId: String(orderId),
     number: order.order_number,
@@ -664,13 +876,42 @@ function positiveId(value: unknown, label: string) {
   return id
 }
 
+async function generateTrackingNumber(tx: Tx, prefix: string) {
+  const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const candidate = `${prefix}-${date}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+    const exists = await tx`
+      select 1 from public.shipments where tracking_number = ${candidate} limit 1
+    `
+    if (!exists.length) return candidate
+  }
+  throw new BusinessRuleError('Unable to generate a unique tracking number. Try again.')
+}
+
 async function createTikTokOrder(
   input: Input,
   user: Awaited<ReturnType<typeof getCurrentUser>>,
   tx: Tx,
 ) {
   requireRole(user!.role as StaffRole, ['sales', 'manager'])
-  const externalReference = text(input, 'externalReference')
+  const providedReference = optionalText(input, 'externalReference')
+  let externalReference = providedReference
+  if (!externalReference) {
+    const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const candidate = `TTS-${date}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+      const dup = await tx`
+        select 1 from public.customer_orders where external_reference = ${candidate} limit 1
+      `
+      if (!dup.length) {
+        externalReference = candidate
+        break
+      }
+    }
+    if (!externalReference) {
+      throw new BusinessRuleError('Unable to generate a TikTok order reference. Try again.')
+    }
+  }
   if (externalReference.length > 120)
     throw new BusinessRuleError('TikTok order reference must be 120 characters or fewer.')
   const customerName = text(input, 'customerName')
@@ -760,13 +1001,15 @@ async function createTikTokOrder(
   `
   if (variants.length !== quantities.size)
     throw new BusinessRuleError('One or more selected variants are unavailable.')
+  const warehouseId = warehouseIdFor(input)
   for (const variant of variants) {
-    const stock = await lockStock(tx, variant.variant_id)
+    const stock = await lockStock(tx, variant.variant_id, warehouseId)
     const reservations = await tx<{ reserved: string | number }[]>`
       select coalesce(sum(oi.quantity), 0) as reserved
       from public.customer_order_items oi
       join public.customer_orders o on o.order_id = oi.order_id
       where oi.variant_id = ${variant.variant_id}
+        and o.warehouse_id = ${warehouseId}
         and o.status in ('pending_review', 'accepted', 'preparing')
     `
     assertStockAvailable(
@@ -787,16 +1030,25 @@ async function createTikTokOrder(
       source, external_reference, customer_name, customer_email, customer_phone,
       recipient_name, shipping_phone, province, city, barangay, street_address,
       postal_code, landmark, shipping_zone_id, shipping_fee, subtotal, total_amount,
-      payment_method, payment_status, status, created_by
+      payment_method, payment_status, status, created_by, warehouse_id
     ) values (
       'tiktok-shop', ${externalReference}, ${customerName}, ${customerEmail}, ${customerPhone},
       ${address.recipientName}, ${address.shippingPhone}, ${address.province}, ${address.city},
       ${address.barangay}, ${address.streetAddress}, ${address.postalCode}, ${address.landmark},
       ${zone.zone_id}, ${totals.shippingFee}, ${totals.subtotal}, ${totals.total},
-      ${paymentMethod}, 'pending', 'pending_review', ${user!.id}::uuid
+      ${paymentMethod}, 'pending', 'pending_review', ${user!.id}::uuid, ${warehouseId}
     ) returning order_id, order_number
   `
   const order = inserted[0]
+  await tx`
+    insert into public.payment_transactions
+      (order_id, provider, provider_payment_id, amount, currency, method, status)
+    values (
+      ${order.order_id}, 'simulated-payment', ${`tiktok-${order.order_number}`},
+      ${totals.total}, 'PHP', ${paymentMethod}, 'pending'
+    )
+    on conflict (provider, provider_payment_id) do nothing
+  `
   for (const variant of variants) {
     await tx`
       insert into public.customer_order_items
@@ -834,6 +1086,13 @@ async function createCustomerReturn(
   const reason = text(input, 'reason')
   if (reason.length > 500)
     throw new BusinessRuleError('Return reason must be 500 characters or fewer.')
+  const condition = optionalText(input, 'condition') ?? 'other'
+  if (!['new', 'damaged', 'wrong_item', 'scam', 'missing_parts', 'other'].includes(condition)) {
+    throw new BusinessRuleError('Choose a valid return condition.')
+  }
+  const customerMessage = optionalText(input, 'customerMessage')
+  if (customerMessage && customerMessage.length > 500)
+    throw new BusinessRuleError('Return message must be 500 characters or fewer.')
   if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 50) {
     throw new BusinessRuleError('Select at least one order item to return.')
   }
@@ -887,8 +1146,9 @@ async function createCustomerReturn(
     assertReturnQuantity(line.quantity, Number(line.requested), requested.get(line.order_item_id)!)
   }
   const returns = await tx<{ return_id: number; return_number: string }[]>`
-    insert into public.customer_return_requests (order_id, reason, requested_by)
-    values (${orderId}, ${reason}, ${user!.id}::uuid)
+    insert into public.customer_return_requests
+      (order_id, reason, condition, customer_message, requested_by)
+    values (${orderId}, ${reason}, ${condition}, ${customerMessage ?? null}, ${user!.id}::uuid)
     returning return_id, return_number
   `
   const returnRequest = returns[0]
@@ -995,15 +1255,18 @@ async function inspectCustomerReturn(
       {
         order_item_id: number
         variant_id: number
+        warehouse_id: number
         quantity_approved: number
         quantity_received: number
         quantity_resalable: number
       }[]
     >`
-      select ri.order_item_id, oi.variant_id, ri.quantity_approved,
+      select ri.order_item_id, oi.variant_id, o.warehouse_id, ri.quantity_approved,
         ri.quantity_received, ri.quantity_resalable
       from public.customer_return_items ri
+      join public.customer_return_requests rr on rr.return_id = ri.return_id
       join public.customer_order_items oi on oi.order_item_id = ri.order_item_id
+      join public.customer_orders o on o.order_id = rr.order_id
       where ri.return_item_id = ${returnItemId} and ri.return_id = ${returnId}
       for update of ri
     `
@@ -1022,10 +1285,11 @@ async function inspectCustomerReturn(
       where return_item_id = ${returnItemId}
     `
     if (resalable > 0) {
-      await lockStock(tx, line.variant_id)
+      await lockStock(tx, line.variant_id, line.warehouse_id)
       await saveStock(
         tx,
         line.variant_id,
+        line.warehouse_id,
         'RETURN',
         resalable,
         remark('Customer return inspected and resalable', returnRequest.return_number),
@@ -1111,6 +1375,197 @@ async function refundCustomerReturn(
   return { id: String(returnId), amount, reference }
 }
 
+async function advanceCustomerReturn(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['inventory', 'manager', 'sales'])
+  const returnId = positiveId(input.returnId, 'return')
+  const next = text(input, 'nextStatus')
+  const allowed = [
+    'picked_up',
+    'in_transit_to_port',
+    'in_transit',
+    'heading_to_destination',
+    'out_for_return',
+  ]
+  if (!allowed.includes(next)) throw new BusinessRuleError('Choose a valid return status.')
+  const rows = await tx<{ status: string }[]>`
+    select status from public.customer_return_requests where return_id = ${returnId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That return was not found.')
+  if (['declined', 'refunded', 'restocked', 'replacement_shipped'].includes(rows[0].status)) {
+    throw new BusinessRuleError('This return is already closed.')
+  }
+  await tx`
+    update public.customer_return_requests
+    set status = ${next},
+        return_courier_name = coalesce(${optionalText(input, 'courierName') ?? null}, return_courier_name),
+        return_tracking_number = coalesce(${optionalText(input, 'trackingNumber') ?? null}, return_tracking_number),
+        updated_at = now()
+    where return_id = ${returnId}
+  `
+  return { id: String(returnId), status: next }
+}
+
+async function receiveCustomerReturn(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['inventory', 'manager'])
+  const returnId = positiveId(input.returnId, 'return')
+  const requests = await tx<
+    { order_id: number; status: string; resolution: string; return_number: string }[]
+  >`
+    select order_id, status, resolution, return_number
+    from public.customer_return_requests where return_id = ${returnId} for update
+  `
+  const request = requests[0]
+  if (!request) throw new BusinessRuleError('That return was not found.')
+  if (['declined', 'refunded', 'restocked', 'replacement_shipped'].includes(request.status)) {
+    throw new BusinessRuleError('This return is already closed.')
+  }
+
+  const lines = await tx<
+    {
+      return_item_id: number
+      quantity_approved: number
+      variant_id: number
+      warehouse_id: number
+    }[]
+  >`
+    select ri.return_item_id, ri.quantity_approved, oi.variant_id, o.warehouse_id
+    from public.customer_return_items ri
+    join public.customer_order_items oi on oi.order_item_id = ri.order_item_id
+    join public.customer_orders o on o.order_id = ri.order_id
+    where ri.return_id = ${returnId}
+    order by ri.return_item_id
+    for update of ri
+  `
+  if (!lines.length) throw new BusinessRuleError('This return has no items to receive.')
+
+  const resalableMap = new Map<number, number>()
+  if (Array.isArray(input.items)) {
+    for (const raw of input.items) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as Input
+      resalableMap.set(positiveId(item.returnItemId, 'return item'), nonnegativeInteger(item, 'resalable'))
+    }
+  }
+
+  const returnsLocation = await tx<{ warehouse_id: number }[]>`
+    select warehouse_id from public.warehouses where warehouse_code = 'RETURNS' limit 1
+  `
+  const returnsWarehouseId = returnsLocation[0]?.warehouse_id
+
+  for (const line of lines) {
+    const approved = line.quantity_approved
+    if (approved <= 0) continue
+    const resalable = resalableMap.get(line.return_item_id) ?? approved
+    if (resalable > approved) {
+      throw new BusinessRuleError('Resalable quantity cannot exceed the approved quantity.')
+    }
+    await lockStock(tx, line.variant_id, line.warehouse_id)
+    if (resalable > 0) {
+      await saveStock(
+        tx,
+        line.variant_id,
+        line.warehouse_id,
+        'RETURN',
+        resalable,
+        remark('Customer return received', request.return_number),
+        user!.id,
+      )
+    }
+    const damaged = approved - resalable
+    if (damaged > 0 && returnsWarehouseId) {
+      await lockStock(tx, line.variant_id, returnsWarehouseId)
+      await saveStock(
+        tx,
+        line.variant_id,
+        returnsWarehouseId,
+        'RETURN',
+        damaged,
+        remark('Damaged return to quarantine', request.return_number),
+        user!.id,
+      )
+    }
+    await tx`
+      update public.customer_return_items
+      set quantity_received = quantity_received + ${approved},
+        quantity_resalable = quantity_resalable + ${resalable}
+      where return_item_id = ${line.return_item_id}
+    `
+  }
+
+  await tx`
+    update public.customer_return_requests
+    set status = 'restocked', received_at = now(), restocked_at = now(), updated_at = now()
+    where return_id = ${returnId}
+  `
+
+  if (['exchange', 'replacement'].includes(request.resolution)) {
+    await tx`
+      update public.customer_orders
+      set status = 'accepted', status_updated_at = now(), updated_at = now()
+      where order_id = ${request.order_id} and status = 'delivered'
+    `
+    await tx`
+      insert into public.customer_order_events
+        (order_id, from_status, to_status, actor_type, actor_staff_id, note)
+      values (
+        ${request.order_id}, 'delivered', 'accepted', 'staff', ${user!.id}::uuid,
+        ${`Re-opened for ${request.resolution} after return ${request.return_number}`}
+      )
+    `
+    // Suggest replenishment in Planning for the returned variant(s).
+    const planRows = await tx<{ plan_id: number }[]>`
+      select plan_id from public.plans where plan_name = 'Replacement suggestions' limit 1
+    `
+    let planId = planRows[0]?.plan_id
+    if (!planId) {
+      const created = await tx<{ plan_id: number }[]>`
+        insert into public.plans (plan_name, status, notes)
+        values ('Replacement suggestions', 'active', 'Auto-created from customer replacements')
+        returning plan_id
+      `
+      planId = created[0].plan_id
+    }
+    for (const line of lines) {
+      if (line.quantity_approved <= 0) continue
+      const existingItem = await tx<{ plan_item_id: number }[]>`
+        select plan_item_id from public.plan_items
+        where plan_id = ${planId} and variant_id = ${line.variant_id}
+        limit 1
+      `
+      if (existingItem[0]) {
+        await tx`
+          update public.plan_items
+          set planned_quantity = planned_quantity + ${line.quantity_approved}
+          where plan_item_id = ${existingItem[0].plan_item_id}
+        `
+      } else {
+        await tx`
+          insert into public.plan_items (plan_id, variant_id, planned_quantity, reason)
+          values (
+            ${planId}, ${line.variant_id}, ${line.quantity_approved},
+            ${`Replacement from ${request.return_number}`}
+          )
+        `
+      }
+    }
+  } else {
+    await tx`
+      update public.customer_orders
+      set status = 'returned', status_updated_at = now(), updated_at = now()
+      where order_id = ${request.order_id} and status = 'delivered'
+    `
+  }
+  return { id: String(returnId), status: 'restocked', resolution: request.resolution }
+}
+
 const PO_TRANSITIONS: Record<
   string,
   { from: string[]; to: string; roles: StaffRole[]; setsApprover?: boolean }
@@ -1191,9 +1646,6 @@ async function createPurchaseOrder(
 ) {
   requireRole(user!.role as StaffRole, ['procurement', 'manager'])
   const supplierId = Number(text(input, 'supplierId'))
-  const variantId = text(input, 'variantId')
-  const quantityOrdered = integer(input, 'quantity')
-  const unitCost = nonnegativeNumber(input, 'unitCost')
   const poNumber =
     optionalText(input, 'poNumber') ??
     `PO-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${String(Date.now()).slice(-4)}`
@@ -1210,21 +1662,50 @@ async function createPurchaseOrder(
     throw new BusinessRuleError('Choose an active supplier for a new purchase order.')
   }
 
-  const variant = await loadVariant(tx, variantId)
-  const owners = await tx<{ supplier_id: number | null }[]>`
-    select supplier_id from public.products where product_id = ${variant.product_id}
-  `
-  if (owners[0]?.supplier_id != null && Number(owners[0].supplier_id) !== supplierId) {
-    throw new BusinessRuleError('This product is assigned exclusively to another supplier.')
-  }
-  const supplierCatalog = await tx`
-    select 1
-    from public.supplier_products
-    where supplier_id = ${supplierId} and variant_id = ${variant.variant_id}
-    for key share
-  `
-  if (!supplierCatalog.length) {
-    throw new BusinessRuleError("Choose a variant listed in this supplier's catalog.")
+  const rawItems: Input[] =
+    Array.isArray(input.items) && input.items.length
+      ? input.items.map((raw) => {
+          if (!raw || typeof raw !== 'object')
+            throw new BusinessRuleError('A purchase-order line is invalid.')
+          return raw as Input
+        })
+      : [
+          {
+            variantId: text(input, 'variantId'),
+            quantity: integer(input, 'quantity'),
+            unitCost: nonnegativeNumber(input, 'unitCost'),
+          },
+        ]
+  if (rawItems.length > 50) throw new BusinessRuleError('Add 50 or fewer items to a purchase order.')
+
+  const seen = new Set<number>()
+  const lines: { variantId: number; sku: string; quantity: number; unitCost: number }[] = []
+  for (const item of rawItems) {
+    const variantKey = text(item, 'variantId')
+    const quantity = integer(item, 'quantity')
+    const unitCost = nonnegativeNumber(item, 'unitCost')
+    if (quantity <= 0) throw new BusinessRuleError('Ordered quantity must be positive.')
+    const variant = await loadVariant(tx, variantKey)
+    if (seen.has(variant.variant_id)) {
+      throw new BusinessRuleError('Each variant can appear only once in a purchase order.')
+    }
+    seen.add(variant.variant_id)
+    const owners = await tx<{ supplier_id: number | null }[]>`
+      select supplier_id from public.products where product_id = ${variant.product_id}
+    `
+    if (owners[0]?.supplier_id != null && Number(owners[0].supplier_id) !== supplierId) {
+      throw new BusinessRuleError('This product is assigned exclusively to another supplier.')
+    }
+    const supplierCatalog = await tx`
+      select 1
+      from public.supplier_products
+      where supplier_id = ${supplierId} and variant_id = ${variant.variant_id}
+      for key share
+    `
+    if (!supplierCatalog.length) {
+      throw new BusinessRuleError("Choose a variant listed in this supplier's catalog.")
+    }
+    lines.push({ variantId: variant.variant_id, sku: variant.sku, quantity, unitCost })
   }
 
   const existing = await tx`
@@ -1238,12 +1719,19 @@ async function createPurchaseOrder(
     returning purchase_order_id
   `
   const purchaseOrderId = orderRows[0].purchase_order_id
-  await tx`
-    insert into public.purchase_order_items
-      (purchase_order_id, variant_id, quantity_ordered, unit_cost)
-    values (${purchaseOrderId}, ${variant.variant_id}, ${quantityOrdered}, ${unitCost})
-  `
-  return { purchaseOrderId: String(purchaseOrderId), number: poNumber, sku: variant.sku }
+  for (const line of lines) {
+    await tx`
+      insert into public.purchase_order_items
+        (purchase_order_id, variant_id, quantity_ordered, unit_cost)
+      values (${purchaseOrderId}, ${line.variantId}, ${line.quantity}, ${line.unitCost})
+    `
+  }
+  return {
+    purchaseOrderId: String(purchaseOrderId),
+    number: poNumber,
+    sku: lines[0].sku,
+    itemCount: lines.length,
+  }
 }
 
 async function receiveItem(input: Input, user: Awaited<ReturnType<typeof getCurrentUser>>, tx: Tx) {
@@ -1270,8 +1758,8 @@ async function receiveItem(input: Input, user: Awaited<ReturnType<typeof getCurr
   const item = items[0]
   if (!item) throw new BusinessRuleError('That purchase-order line was not found.')
 
-  const orders = await tx<{ status: string; po_number: string }[]>`
-    select status, po_number from public.purchase_orders
+  const orders = await tx<{ status: string; po_number: string; warehouse_id: number }[]>`
+    select status, po_number, warehouse_id from public.purchase_orders
     where purchase_order_id = ${item.purchase_order_id}
     for update
   `
@@ -1290,17 +1778,27 @@ async function receiveItem(input: Input, user: Awaited<ReturnType<typeof getCurr
   `
   const alreadyReceived = Number(receivedRows[0].received)
   const next = receivePurchaseOrderItem(Number(item.quantity_ordered), alreadyReceived, quantity)
-  const variant = await loadVariant(tx, String(item.variant_id))
-  const current = await lockStock(tx, variant.variant_id)
+  const variant = await loadVariant(tx, String(item.variant_id), order.warehouse_id)
+  const current = await lockStock(tx, variant.variant_id, order.warehouse_id)
   const stock = current + quantity
 
   await tx`
     insert into public.po_receipts (po_item_id, received_by, quantity_received, status)
     values (${poItemId}, ${user!.id}::uuid, ${quantity}, 'Accepted')
   `
+  // Log discrepancy if received quantity differs from ordered quantity
+  const expected = item.quantity_ordered
+  const received = next.received
+  if (received !== expected) {
+    await tx`
+      insert into public.discrepancy_log (po_id, expected_qty, received_qty, noted_by, created_at)
+      values (${item.purchase_order_id}, ${expected}, ${received}, ${user!.id}::uuid, now())
+    `
+  }
   await saveStock(
     tx,
     variant.variant_id,
+    order.warehouse_id,
     'RECEIPT',
     quantity,
     remark('Goods received against purchase order', receiptNumber),
@@ -1355,7 +1853,7 @@ async function stockIn(input: Input, user: Awaited<ReturnType<typeof getCurrentU
     text(input, 'productId'),
     text(input, 'size'),
   )
-  return recordStockIn(tx, user, variant, quantity, reference)
+  return recordStockIn(tx, user, variant, quantity, reference, warehouseIdFor(input))
 }
 
 async function stockInFromQr(
@@ -1375,7 +1873,14 @@ async function stockInFromQr(
     typeof input.reference === 'string' && input.reference.trim()
       ? input.reference.trim()
       : `QR-${Date.now()}`
-  return recordStockIn(tx, user, variant, parsed.quantity, reference)
+  return recordStockIn(
+    tx,
+    user,
+    variant,
+    parsed.quantity,
+    reference,
+    warehouseIdFor(input),
+  )
 }
 
 async function verifyStockInTargets(input: Input, tx: Tx, productReference: string, size: string) {
@@ -1400,15 +1905,17 @@ async function recordStockIn(
   variant: VariantRow,
   quantity: number,
   reference: string,
+  warehouseId = DEFAULT_WAREHOUSE_ID,
 ) {
   if (!Number.isInteger(quantity) || quantity <= 0) {
     throw new BusinessRuleError('Stock-in quantity must be a positive whole number.')
   }
-  const current = await lockStock(tx, variant.variant_id)
+  const current = await lockStock(tx, variant.variant_id, warehouseId)
   const balance = current + quantity
   await saveStock(
     tx,
     variant.variant_id,
+    warehouseId,
     'RECEIPT',
     quantity,
     remark('Stock received into inventory', reference),
@@ -1416,6 +1923,7 @@ async function recordStockIn(
   )
   return {
     balance,
+    warehouseId: String(warehouseId),
     product: variant.product_name,
     quantity,
     size: variant.size,
@@ -1487,11 +1995,10 @@ async function createSupplierProduct(
   if (!suppliers.length) throw new BusinessRuleError('That supplier was not found.')
 
   const product = await createProduct(input, user, tx, supplierId)
-  const created = await createProductVariants(
-    { productId: product.id, variants: input.variants },
+  const created = await syncProductVariants(
+    { productId: product.id, variants: input.variants, warehouseId: input.warehouseId },
     user,
     tx,
-    true,
   )
   return { ...product, variants: created.variants }
 }
@@ -1539,6 +2046,67 @@ async function updateProduct(
   return { id: String(rows[0].product_id), name }
 }
 
+async function getProduct(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  const productId = Number(text(input, 'productId'))
+  if (!Number.isInteger(productId) || productId <= 0) {
+    throw new BusinessRuleError('Choose a valid product.')
+  }
+  const rows = await tx<
+    {
+      product_id: number
+      product_name: string
+      category_name: string | null
+      description: string | null
+    }[]
+  >`
+    select p.product_id, p.product_name, c.category_name, p.description
+    from public.products p
+    left join public.categories c on c.category_id = p.category_id
+    where p.product_id = ${productId}
+  `
+  const product = rows[0]
+  if (!product) throw new BusinessRuleError('That product was not found.')
+
+  const variants = await tx<
+    {
+      variant_id: number
+      sku: string
+      size: string
+      color: string
+      price: string | number
+      available: string | number
+    }[]
+  >`
+    select v.variant_id, v.sku, v.size, v.color, v.price,
+      coalesce(sum(i.quantity_on_hand), 0) as available
+    from public.product_variants v
+    left join public.inventory i on i.variant_id = v.variant_id
+    where v.product_id = ${productId}
+    group by v.variant_id, v.sku, v.size, v.color, v.price
+    order by v.variant_id
+  `
+
+  return {
+    id: String(product.product_id),
+    name: product.product_name,
+    category: product.category_name ?? 'Uncategorized',
+    description: product.description ?? '',
+    sku: variants[0]?.sku ?? '',
+    variants: variants.map((variant) => ({
+      id: String(variant.variant_id),
+      sku: variant.sku,
+      price: Number(variant.price),
+      available: Number(variant.available),
+      color: variant.color,
+      size: variant.size,
+    })),
+  }
+}
+
 async function createCategory(
   input: Input,
   user: Awaited<ReturnType<typeof getCurrentUser>>,
@@ -1575,7 +2143,12 @@ async function createSupplier(
   if (status !== 'Active' && status !== 'Inactive') {
     throw new BusinessRuleError('Choose Active or Inactive for the supplier status.')
   }
-
+  // Philippine address validation
+  const province = optionalText(input, 'province')
+  const city = optionalText(input, 'city')
+  if (province && city && !isCityInProvince(province, city)) {
+    throw new BusinessRuleError('Choose a valid city or municipality for the selected province.')
+  }
   const duplicate = await tx`
     select 1
     from public.suppliers
@@ -1585,8 +2158,8 @@ async function createSupplier(
 
   const rows = await tx<{ supplier_id: number }[]>`
     insert into public.suppliers
-      (supplier_name, contact_person, contact_details, lead_time_days, status)
-    values (${name}, ${contactPerson}, ${contactDetails}, ${leadTimeDays}, ${status})
+      (supplier_name, contact_person, contact_details, lead_time_days, status, province, city)
+    values (${name}, ${contactPerson}, ${contactDetails}, ${leadTimeDays}, ${status}, ${province ?? null}, ${city ?? null})
     returning supplier_id
   `
   return { id: String(rows[0].supplier_id), name, status }
@@ -1713,7 +2286,12 @@ async function updateSupplier(
   if (status !== 'Active' && status !== 'Inactive') {
     throw new BusinessRuleError('Choose Active or Inactive for the supplier status.')
   }
-
+  // Philippine address validation
+  const province = optionalText(input, 'province')
+  const city = optionalText(input, 'city')
+  if (province && city && !isCityInProvince(province, city)) {
+    throw new BusinessRuleError('Choose a valid city or municipality for the selected province.')
+  }
   const existing = await tx`
     select supplier_id
     from public.suppliers
@@ -1735,7 +2313,9 @@ async function updateSupplier(
         contact_person = ${contactPerson},
         contact_details = ${contactDetails},
         lead_time_days = ${leadTimeDays},
-        status = ${status}
+        status = ${status},
+        province = ${province ?? null},
+        city = ${city ?? null}
     where supplier_id = ${supplierId}
   `
   return { id: String(supplierId), name, status }
@@ -1999,6 +2579,7 @@ async function createVariant(
   const reorderPoint = nonnegativeInteger(input, 'reorderPoint')
   const safetyStock = nonnegativeInteger(input, 'safetyStock')
   const openingStock = nonnegativeInteger(input, 'openingStock')
+  const warehouseId = warehouseIdFor(input)
 
   if (!Number.isSafeInteger(productSizeId) || productSizeId <= 0) {
     throw new BusinessRuleError('Choose a valid size.')
@@ -2054,15 +2635,15 @@ async function createVariant(
   await tx`
     update public.inventory
     set reorder_point = ${reorderPoint}, safety_stock = ${safetyStock}
-    where variant_id = ${variantId}
+    where variant_id = ${variantId} and warehouse_id = ${warehouseId}
   `
 
   if (openingStock > 0) {
     await tx`
       insert into public.inventory_transactions
-        (variant_id, user_id, transaction_type, quantity, remarks)
+        (variant_id, warehouse_id, user_id, transaction_type, quantity, remarks)
       values
-        (${variantId}, ${user!.id}::uuid, 'ADJUSTMENT', ${openingStock},
+        (${variantId}, ${warehouseId}, ${user!.id}::uuid, 'ADJUSTMENT', ${openingStock},
          ${remark('Opening stock for new variant', `OPENING-${sku}`)})
     `
   }
@@ -2106,6 +2687,7 @@ async function createProductVariants(
   const product = products[0]
   if (!product) throw new BusinessRuleError('That product was not found.')
   const allowedSystems = sizeSystemsForCategory(product.category_name)
+  const warehouseId = warehouseIdFor(input)
   const results: Array<Awaited<ReturnType<typeof createVariant>>> = []
 
   for (const value of input.variants) {
@@ -2155,6 +2737,7 @@ async function createProductVariants(
           openingStock: item.openingStock,
           reorderPoint: item.reorderPoint,
           safetyStock: item.safetyStock,
+          warehouseId: String(warehouseId),
         },
         user,
         tx,
@@ -2162,6 +2745,129 @@ async function createProductVariants(
     )
   }
   return { productId: String(productId), variants: results }
+}
+
+async function syncProductVariants(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['administrator', 'inventory', 'manager'])
+  const productId = Number(text(input, 'productId'))
+  if (!Number.isSafeInteger(productId) || productId <= 0) {
+    throw new BusinessRuleError('Choose a valid product.')
+  }
+  if (!Array.isArray(input.variants) || input.variants.length === 0 || input.variants.length > 200) {
+    throw new BusinessRuleError('Add between 1 and 200 variants.')
+  }
+  const products = await tx<{ category_name: string }[]>`
+    select c.category_name from public.products p
+    join public.categories c on c.category_id = p.category_id
+    where p.product_id = ${productId} for update of p
+  `
+  if (!products[0]) throw new BusinessRuleError('That product was not found.')
+  const warehouseId = warehouseIdFor(input)
+  const kept: number[] = []
+
+  for (const value of input.variants) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new BusinessRuleError('A variant is invalid.')
+    }
+    const item = value as Input
+    const sizeName = text(item, 'size')
+    const sizeSystem = text(item, 'sizeSystem') as SizeSystem
+    if (!isSizeSystem(sizeSystem)) throw new BusinessRuleError('Choose a valid size system.')
+    const color = text(item, 'color')
+    const price = nonnegativeNumber(item, 'price')
+    const cost = nonnegativeNumber(item, 'cost')
+    const reorderPoint = nonnegativeInteger(item, 'reorderPoint')
+    const safetyStock = nonnegativeInteger(item, 'safetyStock')
+    const openingStock = Object.hasOwn(item, 'openingStock')
+      ? nonnegativeInteger(item, 'openingStock')
+      : 0
+
+    const sizeOption = await getOrCreateSizeOption(
+      tx,
+      sizeSystem,
+      normalizeSizeLabel(sizeSystem, sizeName),
+    )
+    const groups = await tx<{ product_size_id: number }[]>`
+      insert into public.product_sizes (product_id, size_id)
+      values (${productId}, ${sizeOption.id})
+      on conflict (product_id, size_id) do nothing
+      returning product_size_id
+    `
+    const productSizeId =
+      groups[0]?.product_size_id ??
+      (
+        await tx<{ product_size_id: number }[]>`
+          select product_size_id from public.product_sizes
+          where product_id = ${productId} and size_id = ${sizeOption.id}
+        `
+      )[0]?.product_size_id
+    if (!productSizeId) throw new BusinessRuleError('Unable to create the product size.')
+    const colorOption = await getOrCreateColor(tx, color)
+
+    const existing = await tx<{ variant_id: number }[]>`
+      select variant_id from public.product_variants
+      where product_size_id = ${productSizeId} and color_id = ${colorOption.id}
+      for update
+    `
+    if (existing[0]) {
+      const variantId = existing[0].variant_id
+      await tx`
+        update public.product_variants
+        set price = ${price}, cost = ${cost}, active = true
+        where variant_id = ${variantId}
+      `
+      await tx`
+        update public.inventory
+        set reorder_point = ${reorderPoint}, safety_stock = ${safetyStock}
+        where variant_id = ${variantId} and warehouse_id = ${warehouseId}
+      `
+      kept.push(variantId)
+    } else {
+      const created = await createVariant(
+        {
+          productSizeId: String(productSizeId),
+          color,
+          price,
+          cost,
+          openingStock,
+          reorderPoint,
+          safetyStock,
+          warehouseId: String(warehouseId),
+        },
+        user,
+        tx,
+      )
+      kept.push(Number(created.id))
+    }
+  }
+
+  const allVariants = await tx<{ variant_id: number }[]>`
+    select variant_id from public.product_variants where product_id = ${productId}
+  `
+  for (const variant of allVariants) {
+    if (kept.includes(variant.variant_id)) continue
+    const history = await tx`
+      select 1 from public.inventory_transactions where variant_id = ${variant.variant_id} limit 1
+    `
+    const stock = await tx<{ qty: string | number }[]>`
+      select coalesce(sum(quantity_on_hand), 0) as qty
+      from public.inventory where variant_id = ${variant.variant_id}
+    `
+    if (history.length || Number(stock[0]?.qty ?? 0) > 0) {
+      await tx`
+        update public.product_variants set active = false where variant_id = ${variant.variant_id}
+      `
+    } else {
+      await tx`delete from public.supplier_products where variant_id = ${variant.variant_id}`
+      await tx`delete from public.inventory where variant_id = ${variant.variant_id}`
+      await tx`delete from public.product_variants where variant_id = ${variant.variant_id}`
+    }
+  }
+  return { productId: String(productId), variants: kept.length }
 }
 
 async function generateVariantSku(
@@ -2339,10 +3045,12 @@ async function updateVariant(
       `
   if (!updated.length) throw new BusinessRuleError('That variant was not found.')
 
+  const warehouseId = warehouseIdFor(input)
   await tx`
-    insert into public.inventory (variant_id, quantity_on_hand, reorder_point, safety_stock)
-    values (${variantId}, 0, ${reorderPoint}, ${safetyStock})
-    on conflict (variant_id) do update
+    insert into public.inventory
+      (variant_id, warehouse_id, quantity_on_hand, reorder_point, safety_stock)
+    values (${variantId}, ${warehouseId}, 0, ${reorderPoint}, ${safetyStock})
+    on conflict (variant_id, warehouse_id) do update
     set reorder_point = excluded.reorder_point, safety_stock = excluded.safety_stock
   `
 
@@ -2407,6 +3115,941 @@ async function deleteProduct(
     delete from public.products where product_id = ${productId}
   `
   return { id: String(productId), name: product.product_name }
+}
+
+const OPERATIONS_ADMIN_ROLES: StaffRole[] = ['administrator', 'manager']
+const WAREHOUSE_OPERATOR_ROLES: StaffRole[] = ['administrator', 'inventory', 'manager']
+const PRODUCTION_ROLES: StaffRole[] = ['administrator', 'production', 'inventory', 'manager']
+const INTEGRATION_PROVIDERS = ['tiktok-shop', 'payment', 'courier'] as const
+
+function booleanField(input: Input, field: string) {
+  const value = input[field]
+  if (typeof value !== 'boolean') throw new BusinessRuleError(`${field} must be true or false.`)
+  return value
+}
+
+async function createWarehouse(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const code = text(input, 'warehouseCode').toUpperCase()
+  const name = text(input, 'warehouseName')
+  if (!/^[A-Z0-9_-]{2,20}$/.test(code)) {
+    throw new BusinessRuleError('Use 2 to 20 letters, numbers, dashes, or underscores for the code.')
+  }
+  if (name.length > 100) throw new BusinessRuleError('Warehouse name must be 100 characters or fewer.')
+  const duplicate = await tx`
+    select 1 from public.warehouses
+    where warehouse_code = ${code} or lower(warehouse_name) = ${name.toLowerCase()}
+  `
+  if (duplicate.length) throw new BusinessRuleError('That warehouse code or name is already in use.')
+  const rows = await tx<{ warehouse_id: number; warehouse_code: string }[]>`
+    insert into public.warehouses
+      (warehouse_code, warehouse_name, address, contact_person, contact_phone, is_default)
+    values (
+      ${code}, ${name}, ${optionalText(input, 'address') ?? null},
+      ${optionalText(input, 'contactPerson') ?? null},
+      ${optionalText(input, 'contactPhone') ?? null},
+      false
+    )
+    returning warehouse_id, warehouse_code
+  `
+  return { id: String(rows[0].warehouse_id), code: rows[0].warehouse_code, name }
+}
+
+async function setWarehouseDefault(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const warehouseId = positiveId(input.warehouseId, 'warehouse')
+  const rows = await tx<{ active: boolean }[]>`
+    select active from public.warehouses where warehouse_id = ${warehouseId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That warehouse was not found.')
+  if (!rows[0].active) throw new BusinessRuleError('Only an active warehouse can be the default.')
+  await tx`update public.warehouses set is_default = false, updated_at = now() where is_default`
+  await tx`
+    update public.warehouses
+    set is_default = true, updated_at = now()
+    where warehouse_id = ${warehouseId}
+  `
+  return { id: String(warehouseId), isDefault: true }
+}
+
+async function setWarehouseActive(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const warehouseId = positiveId(input.warehouseId, 'warehouse')
+  const active = booleanField(input, 'active')
+  const rows = await tx<{ is_default: boolean }[]>`
+    select is_default from public.warehouses
+    where warehouse_id = ${warehouseId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That warehouse was not found.')
+  if (!active && rows[0].is_default) {
+    throw new BusinessRuleError('Choose another default warehouse before deactivating this one.')
+  }
+  await tx`
+    update public.warehouses set active = ${active}, updated_at = now()
+    where warehouse_id = ${warehouseId}
+  `
+  return { id: String(warehouseId), active }
+}
+
+async function updateWarehouse(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const warehouseId = positiveId(input.warehouseId, 'warehouse')
+  const name = text(input, 'warehouseName')
+  if (name.length > 100) throw new BusinessRuleError('Warehouse name must be 100 characters or fewer.')
+  const existing = await tx`
+    select warehouse_id from public.warehouses where warehouse_id = ${warehouseId} for update
+  `
+  if (!existing.length) throw new BusinessRuleError('That warehouse was not found.')
+  const duplicate = await tx`
+    select 1 from public.warehouses
+    where warehouse_id <> ${warehouseId} and lower(warehouse_name) = ${name.toLowerCase()}
+  `
+  if (duplicate.length) throw new BusinessRuleError('That warehouse name is already in use.')
+  await tx`
+    update public.warehouses
+    set warehouse_name = ${name},
+        address = ${optionalText(input, 'address') ?? null},
+        contact_person = ${optionalText(input, 'contactPerson') ?? null},
+        contact_phone = ${optionalText(input, 'contactPhone') ?? null},
+        updated_at = now()
+    where warehouse_id = ${warehouseId}
+  `
+  return { id: String(warehouseId), name }
+}
+
+async function deleteWarehouse(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const warehouseId = positiveId(input.warehouseId, 'warehouse')
+  const rows = await tx<{ is_default: boolean }[]>`
+    select is_default from public.warehouses where warehouse_id = ${warehouseId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That warehouse was not found.')
+  if (rows[0].is_default) {
+    throw new BusinessRuleError('Choose another default warehouse before deleting this one.')
+  }
+  const stock = await tx`
+    select 1 from public.inventory where warehouse_id = ${warehouseId} limit 1
+  `
+  if (stock.length) {
+    throw new BusinessRuleError('This warehouse still has stock. Transfer or adjust it to zero first.')
+  }
+  const transfers = await tx`
+    select 1 from public.warehouse_transfers
+    where source_warehouse_id = ${warehouseId} or destination_warehouse_id = ${warehouseId}
+    limit 1
+  `
+  if (transfers.length) {
+    throw new BusinessRuleError('This warehouse is used by stock transfers and cannot be deleted.')
+  }
+  // shortcut: historical orders/sales may still reference this warehouse at the DB
+  // level; if so the delete fails with a generic error rather than a friendly one.
+  await tx`delete from public.warehouses where warehouse_id = ${warehouseId}`
+  return { id: String(warehouseId), deleted: true }
+}
+
+async function createCourier(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const name = text(input, 'courierName')
+  const code = text(input, 'courierCode').toUpperCase()
+  const prefix = text(input, 'trackingPrefix').toUpperCase()
+  if (name.length > 80) throw new BusinessRuleError('Courier name must be 80 characters or fewer.')
+  if (!/^[A-Z0-9]{2,10}$/.test(code) || !/^[A-Z0-9]{2,10}$/.test(prefix)) {
+    throw new BusinessRuleError('Use 2-10 letters or numbers for the code and tracking prefix.')
+  }
+  const duplicate = await tx`
+    select 1 from public.couriers where lower(courier_code) = ${code.toLowerCase()}
+  `
+  if (duplicate.length) throw new BusinessRuleError('That courier code is already in use.')
+  const rows = await tx<{ courier_id: number }[]>`
+    insert into public.couriers (courier_name, courier_code, tracking_prefix, contact)
+    values (${name}, ${code}, ${prefix}, ${optionalText(input, 'contact') ?? null})
+    returning courier_id
+  `
+  const courierId = rows[0].courier_id
+  await tx`
+    update public.couriers set is_default = true
+    where courier_id = ${courierId}
+      and not exists (select 1 from public.couriers where is_default and courier_id <> ${courierId})
+  `
+  return { id: String(courierId), name, code }
+}
+
+async function updateCourier(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const courierId = positiveId(input.courierId, 'courier')
+  const name = text(input, 'courierName')
+  const prefix = text(input, 'trackingPrefix').toUpperCase()
+  if (name.length > 80) throw new BusinessRuleError('Courier name must be 80 characters or fewer.')
+  if (!/^[A-Z0-9]{2,10}$/.test(prefix)) {
+    throw new BusinessRuleError('Use 2-10 letters or numbers for the tracking prefix.')
+  }
+  const existing = await tx`
+    select courier_id from public.couriers where courier_id = ${courierId} for update
+  `
+  if (!existing.length) throw new BusinessRuleError('That courier was not found.')
+  await tx`
+    update public.couriers
+    set courier_name = ${name},
+        tracking_prefix = ${prefix},
+        contact = ${optionalText(input, 'contact') ?? null},
+        updated_at = now()
+    where courier_id = ${courierId}
+  `
+  return { id: String(courierId), name }
+}
+
+async function setCourierDefault(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const courierId = positiveId(input.courierId, 'courier')
+  const rows = await tx<{ active: boolean }[]>`
+    select active from public.couriers where courier_id = ${courierId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That courier was not found.')
+  if (!rows[0].active) throw new BusinessRuleError('Only an active courier can be the default.')
+  await tx`update public.couriers set is_default = false, updated_at = now() where is_default`
+  await tx`
+    update public.couriers set is_default = true, updated_at = now() where courier_id = ${courierId}
+  `
+  return { id: String(courierId), isDefault: true }
+}
+
+async function setCourierActive(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const courierId = positiveId(input.courierId, 'courier')
+  const active = booleanField(input, 'active')
+  const rows = await tx<{ is_default: boolean }[]>`
+    select is_default from public.couriers where courier_id = ${courierId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That courier was not found.')
+  if (!active && rows[0].is_default) {
+    throw new BusinessRuleError('Choose another default courier before deactivating this one.')
+  }
+  await tx`
+    update public.couriers set active = ${active}, updated_at = now() where courier_id = ${courierId}
+  `
+  return { id: String(courierId), active }
+}
+
+async function deleteCourier(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const courierId = positiveId(input.courierId, 'courier')
+  const rows = await tx<{ is_default: boolean }[]>`
+    select is_default from public.couriers where courier_id = ${courierId} for update
+  `
+  if (!rows[0]) throw new BusinessRuleError('That courier was not found.')
+  if (rows[0].is_default) {
+    throw new BusinessRuleError('Choose another default courier before deleting this one.')
+  }
+  await tx`delete from public.couriers where courier_id = ${courierId}`
+  return { id: String(courierId), deleted: true }
+}
+
+async function createTransfer(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const sourceId = positiveId(input.sourceWarehouseId, 'source warehouse')
+  const destinationId = positiveId(input.destinationWarehouseId, 'destination warehouse')
+  if (sourceId === destinationId) {
+    throw new BusinessRuleError('Choose two different warehouses for a transfer.')
+  }
+  const warehouses = await tx<{ warehouse_id: number; active: boolean }[]>`
+    select warehouse_id, active from public.warehouses
+    where warehouse_id in (${sourceId}, ${destinationId})
+    for update
+  `
+  if (warehouses.length !== 2 || warehouses.some((row) => !row.active)) {
+    throw new BusinessRuleError('Choose two active warehouses for a transfer.')
+  }
+  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 50) {
+    throw new BusinessRuleError('Add between 1 and 50 variants to transfer.')
+  }
+  const quantities = new Map<number, number>()
+  for (const raw of input.items) {
+    if (!raw || typeof raw !== 'object') throw new BusinessRuleError('A transfer item is invalid.')
+    const item = raw as Input
+    const variantId = positiveId(item.variantId, 'variant')
+    const quantity = integer(item, 'quantity')
+    if (quantity <= 0) throw new BusinessRuleError('Transfer quantities must be positive.')
+    if (quantities.has(variantId)) {
+      throw new BusinessRuleError('Each variant can appear only once in a transfer.')
+    }
+    quantities.set(variantId, quantity)
+  }
+  for (const [variantId, quantity] of quantities) {
+    const variant = await loadVariant(tx, String(variantId), sourceId)
+    const current = await lockStock(tx, variant.variant_id, sourceId)
+    applySale(current, quantity)
+  }
+  const rows = await tx<{ transfer_id: number; transfer_number: string }[]>`
+    insert into public.warehouse_transfers
+      (source_warehouse_id, destination_warehouse_id, notes, created_by)
+    values (${sourceId}, ${destinationId}, ${optionalText(input, 'notes') ?? null}, ${user!.id}::uuid)
+    returning transfer_id, transfer_number
+  `
+  for (const [variantId, quantity] of quantities) {
+    await tx`
+      insert into public.warehouse_transfer_items (transfer_id, variant_id, quantity)
+      values (${rows[0].transfer_id}, ${variantId}, ${quantity})
+    `
+  }
+  return { id: String(rows[0].transfer_id), number: rows[0].transfer_number, status: 'pending' }
+}
+
+async function lockTransfer(tx: Tx, transferId: number) {
+  const rows = await tx<
+    {
+      transfer_id: number
+      transfer_number: string
+      source_warehouse_id: number
+      destination_warehouse_id: number
+      status: string
+    }[]
+  >`
+    select transfer_id, transfer_number, source_warehouse_id, destination_warehouse_id, status
+    from public.warehouse_transfers
+    where transfer_id = ${transferId}
+    for update
+  `
+  const transfer = rows[0]
+  if (!transfer) throw new BusinessRuleError('That stock transfer was not found.')
+  const items = await tx<{ variant_id: number; quantity: number }[]>`
+    select variant_id, quantity from public.warehouse_transfer_items
+    where transfer_id = ${transferId}
+    order by variant_id
+  `
+  if (!items.length) throw new BusinessRuleError('This transfer has no item lines.')
+  return { transfer, items }
+}
+
+async function shipTransfer(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const transferId = positiveId(input.transferId, 'transfer')
+  const { transfer, items } = await lockTransfer(tx, transferId)
+  if (transfer.status !== 'pending') {
+    throw new BusinessRuleError('Only a pending transfer can be shipped.')
+  }
+  for (const item of items) {
+    const current = await lockStock(tx, item.variant_id, transfer.source_warehouse_id)
+    applySale(current, item.quantity)
+    await saveStock(
+      tx,
+      item.variant_id,
+      transfer.source_warehouse_id,
+      'TRANSFER_OUT',
+      -item.quantity,
+      remark('Stock transfer shipped', transfer.transfer_number),
+      user!.id,
+    )
+  }
+  await tx`
+    update public.warehouse_transfers
+    set status = 'in_transit', shipped_by = ${user!.id}::uuid, shipped_at = now(), updated_at = now()
+    where transfer_id = ${transferId}
+  `
+  return { id: String(transferId), number: transfer.transfer_number, status: 'in_transit' }
+}
+
+async function receiveTransfer(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const transferId = positiveId(input.transferId, 'transfer')
+  const { transfer, items } = await lockTransfer(tx, transferId)
+  if (transfer.status !== 'in_transit') {
+    throw new BusinessRuleError('Only an in-transit transfer can be received.')
+  }
+  for (const item of items) {
+    await lockStock(tx, item.variant_id, transfer.destination_warehouse_id)
+    await saveStock(
+      tx,
+      item.variant_id,
+      transfer.destination_warehouse_id,
+      'TRANSFER_IN',
+      item.quantity,
+      remark('Stock transfer received', transfer.transfer_number),
+      user!.id,
+    )
+  }
+  await tx`
+    update public.warehouse_transfers
+    set status = 'received', received_by = ${user!.id}::uuid, received_at = now(), updated_at = now()
+    where transfer_id = ${transferId}
+  `
+  return { id: String(transferId), number: transfer.transfer_number, status: 'received' }
+}
+
+async function cancelTransfer(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const transferId = positiveId(input.transferId, 'transfer')
+  const { transfer } = await lockTransfer(tx, transferId)
+  if (transfer.status !== 'pending') {
+    throw new BusinessRuleError('Only a pending transfer can be cancelled.')
+  }
+  await tx`
+    update public.warehouse_transfers
+    set status = 'cancelled', updated_at = now()
+    where transfer_id = ${transferId}
+  `
+  return { id: String(transferId), number: transfer.transfer_number, status: 'cancelled' }
+}
+
+async function createMaterial(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const code = text(input, 'materialCode').toUpperCase()
+  const name = text(input, 'materialName')
+  const type = text(input, 'materialType')
+  if (!['Fabric', 'Trim', 'Packaging'].includes(type)) {
+    throw new BusinessRuleError('Choose Fabric, Trim, or Packaging.')
+  }
+  const unit = optionalText(input, 'unit') ?? 'meters'
+  const onHand = nonnegativeInteger(input, 'quantityOnHand')
+  const reorderPoint = nonnegativeInteger(input, 'reorderPoint')
+  const safetyStock = nonnegativeInteger(input, 'safetyStock')
+  const duplicate = await tx`select 1 from public.materials where material_code = ${code}`
+  if (duplicate.length) throw new BusinessRuleError('That material code is already in use.')
+  const rows = await tx<{ material_id: number }[]>`
+    insert into public.materials
+      (material_code, material_name, material_type, unit, quantity_on_hand, reorder_point, safety_stock)
+    values (${code}, ${name}, ${type}, ${unit}, ${onHand}, ${reorderPoint}, ${safetyStock})
+    returning material_id
+  `
+  if (onHand > 0) {
+    await tx`
+      insert into public.material_transactions
+        (material_id, transaction_type, quantity, remarks, user_id)
+      values (${rows[0].material_id}, 'ADJUSTMENT', ${onHand}, 'Opening material stock', ${user!.id}::uuid)
+    `
+  }
+  return { id: String(rows[0].material_id), code, name }
+}
+
+async function receiveMaterial(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, PRODUCTION_ROLES)
+  const materialId = positiveId(input.materialId, 'material')
+  const quantity = integer(input, 'quantity')
+  if (quantity <= 0) throw new BusinessRuleError('Receipt quantity must be positive.')
+  const reference = optionalText(input, 'reference') ?? 'Material receipt'
+  const rows = await tx<{ quantity_on_hand: number }[]>`
+    update public.materials
+    set quantity_on_hand = quantity_on_hand + ${quantity}, updated_at = now()
+    where material_id = ${materialId} and active
+    returning quantity_on_hand
+  `
+  if (!rows[0]) throw new BusinessRuleError('That material was not found.')
+  await tx`
+    insert into public.material_transactions
+      (material_id, transaction_type, quantity, remarks, user_id)
+    values (${materialId}, 'RECEIPT', ${quantity}, ${reference}, ${user!.id}::uuid)
+  `
+  return { id: String(materialId), onHand: rows[0].quantity_on_hand }
+}
+
+async function adjustMaterial(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const materialId = positiveId(input.materialId, 'material')
+  const change = integer(input, 'change')
+  const reason = text(input, 'reason')
+  if (change === 0) throw new BusinessRuleError('Adjustment must be non-zero.')
+  const rows = await tx<{ quantity_on_hand: number }[]>`
+    update public.materials
+    set quantity_on_hand = quantity_on_hand + ${change}, updated_at = now()
+    where material_id = ${materialId} and quantity_on_hand + ${change} >= 0
+    returning quantity_on_hand
+  `
+  if (!rows[0]) throw new BusinessRuleError('Adjustment would make material stock negative.')
+  await tx`
+    insert into public.material_transactions
+      (material_id, transaction_type, quantity, remarks, user_id)
+    values (${materialId}, 'ADJUSTMENT', ${change}, ${reason}, ${user!.id}::uuid)
+  `
+  return { id: String(materialId), onHand: rows[0].quantity_on_hand }
+}
+
+async function createWorkOrder(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, PRODUCTION_ROLES)
+  const variantId = positiveId(input.variantId, 'variant')
+  const quantity = integer(input, 'quantity')
+  if (quantity <= 0) throw new BusinessRuleError('Production quantity must be positive.')
+  const warehouseId = positiveId(input.warehouseId ?? DEFAULT_WAREHOUSE_ID, 'warehouse')
+  const warehouses = await tx<{ active: boolean }[]>`
+    select active from public.warehouses where warehouse_id = ${warehouseId}
+  `
+  if (!warehouses[0]?.active) throw new BusinessRuleError('Choose an active warehouse.')
+  const variants = await tx<{ variant_id: number; product_id: number }[]>`
+    select variant_id, product_id from public.product_variants where variant_id = ${variantId}
+  `
+  if (!variants[0]) throw new BusinessRuleError('That finished variant was not found.')
+  const dueDate = optionalText(input, 'dueDate') ?? null
+  if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    throw new BusinessRuleError('Due date must use YYYY-MM-DD.')
+  }
+  const materials = new Map<number, number>()
+  if (input.materials !== undefined) {
+    if (!Array.isArray(input.materials) || input.materials.length > 50) {
+      throw new BusinessRuleError('Material requirements must be a list of up to 50 lines.')
+    }
+    for (const raw of input.materials) {
+      if (!raw || typeof raw !== 'object') throw new BusinessRuleError('A material line is invalid.')
+      const item = raw as Input
+      const materialId = positiveId(item.materialId, 'material')
+      const required = integer(item, 'quantityRequired')
+      if (required <= 0) throw new BusinessRuleError('Required quantities must be positive.')
+      if (materials.has(materialId)) {
+        throw new BusinessRuleError('Each material can appear only once on a work order.')
+      }
+      materials.set(materialId, required)
+    }
+    if (materials.size) {
+      const found = await tx<{ material_id: number }[]>`
+        select material_id from public.materials where material_id = any(${[...materials.keys()]})
+      `
+      if (found.length !== materials.size) {
+        throw new BusinessRuleError('One or more materials were not found.')
+      }
+    }
+  }
+  const rows = await tx<{ work_order_id: number; work_order_number: string }[]>`
+    insert into public.work_orders
+      (product_id, variant_id, warehouse_id, quantity, status, due_date, notes, created_by)
+    values (
+      ${variants[0].product_id}, ${variantId}, ${warehouseId}, ${quantity}, 'draft',
+      ${dueDate}, ${optionalText(input, 'notes') ?? null}, ${user!.id}::uuid
+    )
+    returning work_order_id, work_order_number
+  `
+  for (const [materialId, required] of materials) {
+    await tx`
+      insert into public.work_order_materials (work_order_id, material_id, quantity_required)
+      values (${rows[0].work_order_id}, ${materialId}, ${required})
+    `
+  }
+  return { id: String(rows[0].work_order_id), number: rows[0].work_order_number, status: 'draft' }
+}
+
+async function transitionWorkOrder(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, PRODUCTION_ROLES)
+  const workOrderId = positiveId(input.workOrderId, 'work order')
+  const action = text(input, 'workOrderAction')
+  if (!['release', 'start', 'complete', 'cancel'].includes(action)) {
+    throw new BusinessRuleError('Choose a valid work-order action.')
+  }
+  const rows = await tx<
+    {
+      work_order_id: number
+      work_order_number: string
+      variant_id: number | null
+      warehouse_id: number
+      quantity: number
+      status: string
+    }[]
+  >`
+    select work_order_id, work_order_number, variant_id, warehouse_id, quantity, status
+    from public.work_orders
+    where work_order_id = ${workOrderId}
+    for update
+  `
+  const order = rows[0]
+  if (!order) throw new BusinessRuleError('That work order was not found.')
+  const allowedFrom: Record<string, string[]> = {
+    release: ['draft'],
+    start: ['released'],
+    complete: ['in_progress'],
+    cancel: ['draft', 'released'],
+  }
+  if (!allowedFrom[action].includes(order.status)) {
+    throw new BusinessRuleError(`A ${order.status} work order cannot be ${action}ed.`)
+  }
+  if (action === 'start') {
+    const requirements = await tx<
+      {
+        work_order_material_id: number
+        material_id: number
+        quantity_required: number
+        quantity_consumed: number
+        quantity_on_hand: number
+        material_name: string
+      }[]
+    >`
+      select wm.work_order_material_id, wm.material_id, wm.quantity_required,
+        wm.quantity_consumed, m.quantity_on_hand, m.material_name
+      from public.work_order_materials wm
+      join public.materials m on m.material_id = wm.material_id
+      where wm.work_order_id = ${workOrderId}
+      order by wm.material_id
+      for update of wm, m
+    `
+    for (const line of requirements) {
+      const needed = line.quantity_required - line.quantity_consumed
+      if (needed > 0 && line.quantity_on_hand < needed) {
+        throw new BusinessRuleError(`Not enough ${line.material_name} to start this work order.`)
+      }
+    }
+    for (const line of requirements) {
+      const needed = line.quantity_required - line.quantity_consumed
+      if (needed <= 0) continue
+      await tx`
+        update public.materials
+        set quantity_on_hand = quantity_on_hand - ${needed}, updated_at = now()
+        where material_id = ${line.material_id}
+      `
+      await tx`
+        update public.work_order_materials
+        set quantity_consumed = quantity_consumed + ${needed}
+        where work_order_material_id = ${line.work_order_material_id}
+      `
+      await tx`
+        insert into public.material_transactions
+          (material_id, transaction_type, quantity, remarks, user_id)
+        values (
+          ${line.material_id}, 'CONSUMPTION', ${needed},
+          ${`Consumed by work order ${order.work_order_number}`}, ${user!.id}::uuid
+        )
+      `
+    }
+    await tx`
+      update public.work_orders
+      set status = 'in_progress', started_by = ${user!.id}::uuid, started_at = now(), updated_at = now()
+      where work_order_id = ${workOrderId}
+    `
+    return { id: String(workOrderId), number: order.work_order_number, status: 'in_progress' }
+  }
+  if (action === 'complete') {
+    if (order.variant_id == null) {
+      throw new BusinessRuleError('Assign a finished variant before completing this work order.')
+    }
+    await lockStock(tx, order.variant_id, order.warehouse_id)
+    await saveStock(
+      tx,
+      order.variant_id,
+      order.warehouse_id,
+      'PRODUCTION',
+      order.quantity,
+      remark('Finished goods completed', order.work_order_number),
+      user!.id,
+    )
+    await tx`
+      update public.work_orders
+      set status = 'completed', completed_by = ${user!.id}::uuid, completed_at = now(), updated_at = now()
+      where work_order_id = ${workOrderId}
+    `
+    return { id: String(workOrderId), number: order.work_order_number, status: 'completed' }
+  }
+  const nextStatus = action === 'release' ? 'released' : action === 'cancel' ? 'cancelled' : 'draft'
+  await tx`
+    update public.work_orders set status = ${nextStatus}, updated_at = now()
+    where work_order_id = ${workOrderId}
+  `
+  return { id: String(workOrderId), number: order.work_order_number, status: nextStatus }
+}
+
+async function setIntegrationConnection(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const provider = text(input, 'provider')
+  if (!integrationProviders.includes(provider as IntegrationProvider)) {
+    throw new BusinessRuleError('Choose a supported integration provider.')
+  }
+  const connected = booleanField(input, 'connected')
+  const mode = optionalText(input, 'mode') ?? 'simulated'
+  if (!['simulated', 'live'].includes(mode)) {
+    throw new BusinessRuleError('Integration mode must be simulated or live.')
+  }
+  if (mode === 'live') {
+    const readiness = getIntegrationReadiness(provider as IntegrationProvider)
+    throw new BusinessRuleError(readiness.blocker)
+  }
+  const rows = await tx`
+    update public.integration_connections
+    set status = ${connected ? 'connected' : 'disconnected'},
+      mode = ${mode},
+      connected_by = ${connected ? user!.id : null}::uuid,
+      updated_at = now()
+    where provider = ${provider}
+    returning connection_id, provider, display_name, status, mode, last_sync_at
+  `
+  if (!rows[0]) throw new BusinessRuleError('That integration provider is not configured.')
+  return {
+    id: String(rows[0].connection_id),
+    provider: rows[0].provider,
+    status: rows[0].status,
+    mode: rows[0].mode,
+  }
+}
+
+async function createPlan(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['manager', 'administrator', 'procurement'])
+  const name = text(input, 'planName')
+  if (name.length > 120) throw new BusinessRuleError('Plan name must be 120 characters or fewer.')
+  const rawItems = Array.isArray(input.items) ? input.items : []
+  if (rawItems.length > 200) throw new BusinessRuleError('Add 200 or fewer items to a plan.')
+  const planRows = await tx<{ plan_id: number }[]>`
+    insert into public.plans (plan_name, period_start, period_end, notes, created_by)
+    values (
+      ${name}, ${optionalText(input, 'periodStart') ?? null},
+      ${optionalText(input, 'periodEnd') ?? null}, ${optionalText(input, 'notes') ?? null},
+      ${user!.id}::uuid
+    )
+    returning plan_id
+  `
+  const planId = planRows[0].plan_id
+  let count = 0
+  for (const raw of rawItems) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Input
+    const variantId = positiveId(item.variantId, 'variant')
+    const plannedQuantity = nonnegativeInteger(item, 'plannedQuantity')
+    await tx`
+      insert into public.plan_items (plan_id, variant_id, planned_quantity, reason)
+      values (${planId}, ${variantId}, ${plannedQuantity}, ${optionalText(item, 'reason') ?? null})
+    `
+    count += 1
+  }
+  return { id: String(planId), name, itemCount: count }
+}
+
+async function deletePlan(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['manager', 'administrator', 'procurement'])
+  const planId = positiveId(input.planId, 'plan')
+  const rows = await tx`
+    delete from public.plans where plan_id = ${planId} returning plan_id
+  `
+  if (!rows.length) throw new BusinessRuleError('That plan was not found.')
+  return { id: String(planId), deleted: true }
+}
+
+async function createIntegrationConnection(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const provider = text(input, 'provider')
+  if (!integrationProviders.includes(provider as IntegrationProvider)) {
+    throw new BusinessRuleError('Choose a supported integration provider.')
+  }
+  const displayName = text(input, 'displayName')
+  const existing = await tx`
+    select 1 from public.integration_connections where provider = ${provider}
+  `
+  if (existing.length) throw new BusinessRuleError('That provider already has a connection.')
+  const rows = await tx<{ connection_id: number }[]>`
+    insert into public.integration_connections (provider, display_name, external_account_id)
+    values (${provider}, ${displayName}, ${optionalText(input, 'externalAccountId') ?? null})
+    returning connection_id
+  `
+  return { id: String(rows[0].connection_id), provider }
+}
+
+async function updateIntegrationConnection(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const connectionId = positiveId(input.connectionId, 'connection')
+  const displayName = text(input, 'displayName')
+  const rows = await tx`
+    update public.integration_connections
+    set display_name = ${displayName},
+        external_account_id = ${optionalText(input, 'externalAccountId') ?? null},
+        updated_at = now()
+    where connection_id = ${connectionId}
+    returning connection_id
+  `
+  if (!rows[0]) throw new BusinessRuleError('That connection was not found.')
+  return { id: String(connectionId), displayName }
+}
+
+async function testIntegrationConnection(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const provider = text(input, 'provider')
+  if (!integrationProviders.includes(provider as IntegrationProvider)) {
+    throw new BusinessRuleError('Choose a supported integration provider.')
+  }
+  const rows = await tx<{ status: string; mode: string }[]>`
+    select status, mode from public.integration_connections where provider = ${provider}
+  `
+  const readiness = getIntegrationReadiness(provider as IntegrationProvider)
+  return {
+    provider,
+    status: rows[0]?.status ?? 'disconnected',
+    mode: rows[0]?.mode ?? 'simulated',
+    liveAvailable: readiness.liveAvailable,
+    message: readiness.liveAvailable
+      ? 'Live provider adapter is available.'
+      : `Simulated mode only. ${readiness.blocker}`,
+  }
+}
+
+async function retryWebhookEvent(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const eventId = positiveId(input.eventId, 'webhook event')
+  const rows = await tx<{ status: string }[]>`
+    update public.integration_webhook_events
+    set status = 'pending', next_attempt_at = now(), error = null
+    where event_id = ${eventId} and status <> 'processed'
+    returning status
+  `
+  if (!rows.length) throw new BusinessRuleError('Only an unprocessed event can be retried.')
+  return { id: String(eventId), status: 'pending' }
+}
+
+async function upsertChannelMapping(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['administrator', 'inventory', 'manager'])
+  const provider = optionalText(input, 'provider') ?? 'tiktok-shop'
+  if (!integrationProviders.includes(provider as IntegrationProvider)) {
+    throw new BusinessRuleError('Choose a supported channel provider.')
+  }
+  const variantId = positiveId(input.variantId, 'variant')
+  const externalProductId = text(input, 'externalProductId')
+  const externalSku = text(input, 'externalSku')
+  if (externalProductId.length > 160 || externalSku.length > 160) {
+    throw new BusinessRuleError('External product and SKU values must be 160 characters or fewer.')
+  }
+  const variants = await tx`select 1 from public.product_variants where variant_id = ${variantId}`
+  if (!variants.length) throw new BusinessRuleError('That variant was not found.')
+  const clash = await tx<{ variant_id: number }[]>`
+    select variant_id from public.channel_product_mappings
+    where provider = ${provider} and external_sku = ${externalSku} and variant_id <> ${variantId}
+  `
+  if (clash.length) throw new BusinessRuleError('That external SKU is mapped to another variant.')
+  const rows = await tx`
+    insert into public.channel_product_mappings
+      (provider, variant_id, external_product_id, external_sku)
+    values (${provider}, ${variantId}, ${externalProductId}, ${externalSku})
+    on conflict (provider, variant_id) do update
+      set external_product_id = excluded.external_product_id,
+          external_sku = excluded.external_sku
+    returning mapping_id, provider, variant_id, external_product_id, external_sku
+  `
+  return {
+    id: String(rows[0].mapping_id),
+    provider: rows[0].provider,
+    variantId: String(rows[0].variant_id),
+    externalProductId: rows[0].external_product_id,
+    externalSku: rows[0].external_sku,
+  }
+}
+
+async function deleteChannelMapping(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['administrator', 'inventory', 'manager'])
+  const mappingId = positiveId(input.mappingId, 'channel mapping')
+  const rows = await tx<{ mapping_id: number }[]>`
+    delete from public.channel_product_mappings where mapping_id = ${mappingId}
+    returning mapping_id
+  `
+  if (!rows[0]) throw new BusinessRuleError('That channel mapping was not found.')
+  return { id: String(mappingId), deleted: true }
+}
+
+async function processEmailOutbox(
+  _input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const result = await processEmailOutboxBatch(tx)
+  return { processed: result.processed }
 }
 
 /** Staff roles allowed by the public.users CHECK constraint. */

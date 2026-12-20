@@ -26,9 +26,6 @@ const nextConfig: NextConfig = {
     cpus: 2,
     agentUpgrade: 'security',
   },
-  env: {
-    NEXT_PUBLIC_SITE_URL: process.env.FIGMA_PUBLIC_URL || 'http://localhost:3000',
-  },
 }
 
 export default nextConfig

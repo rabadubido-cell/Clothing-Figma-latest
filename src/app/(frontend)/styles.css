@@ -1066,30 +1066,6 @@ td span {
   }
 }
 
-.figma-custom-code-fragment {
-  display: contents;
-}
-
-.figma-bypass-link {
-  position: fixed;
-  top: calc(8px + var(--safe-area-top));
-  left: 8px;
-  z-index: 2147483647;
-  transform: translateY(-150%);
-  border-radius: 6px;
-  background: #111827;
-  color: #fff;
-  padding: 8px 12px;
-  font:
-    600 14px/1.2 system-ui,
-    sans-serif;
-  text-decoration: none;
-}
-
-.figma-bypass-link:focus {
-  transform: translateY(0);
-}
-
 .operations-shell {
   --ops-background: #151719;
   --ops-surface: #1b1e20;
@@ -4603,7 +4579,7 @@ td span {
 .sales-chart-axis-label {
   fill: var(--ops-muted);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: 13px;
 }
 
 .sales-chart-line,
@@ -4647,7 +4623,8 @@ td span {
 
 .chart-data-scroll {
   max-height: 16rem;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   margin-top: 0.5rem;
   border: 1px solid var(--ops-border);
   border-radius: 0.4rem;
@@ -4659,12 +4636,14 @@ td span {
   color: var(--ops-text);
   font-size: 0.68rem;
   text-align: left;
+  table-layout: fixed;
 }
 
 .chart-data-table th,
 .chart-data-table td {
   border-bottom: 1px solid var(--ops-border);
   padding: 0.45rem 0.6rem;
+  overflow-wrap: anywhere;
 }
 
 .chart-data-table td {

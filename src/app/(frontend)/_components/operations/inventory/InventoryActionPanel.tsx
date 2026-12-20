@@ -46,8 +46,11 @@ export function InventoryActionPanel({
   const router = useRouter()
   const initialProductId = productId ?? data.products[0]?.id ?? ''
   const [selectedProductId, setSelectedProductId] = useState(initialProductId)
-  const variants = data.variants.filter((variant) => variant.productId === selectedProductId)
+  const variants = data.variants.filter((variant) => variant.productId === selectedProductId && variant.isActive)
   const [variantId, setVariantId] = useState(requestedVariantId ?? variants[0]?.id ?? '')
+  const [warehouseId, setWarehouseId] = useState(
+    data.locations.find((location) => location.isDefault)?.id ?? data.locations[0]?.id ?? '',
+  )
   const [quantity, setQuantity] = useState(1)
   const [reference, setReference] = useState(`STOCK-${new Date().toISOString().slice(0, 10)}`)
   const [qrValue, setQrValue] = useState('')
@@ -65,6 +68,10 @@ export function InventoryActionPanel({
 
   const selectedProduct = data.products.find((product) => product.id === selectedProductId)
   const selectedVariant = data.variants.find((variant) => variant.id === variantId)
+  const selectedStock =
+    data.locationInventory.find(
+      (item) => item.variantId === variantId && item.warehouseId === warehouseId,
+    )?.onHand ?? 0
   const qrPreview = useMemo(() => {
     if (!qrValue.trim()) return null
     try {
@@ -119,7 +126,7 @@ export function InventoryActionPanel({
 
   if (mode === 'delete-product') {
     const product = data.products.find((item) => item.id === productId)
-    const productVariants = data.variants.filter((variant) => variant.productId === product?.id)
+    const productVariants = data.variants.filter((variant) => variant.productId === product?.id && variant.isActive)
     if (!['administrator', 'manager'].includes(role)) {
       return (
         <div className="empty-state">
@@ -201,6 +208,22 @@ export function InventoryActionPanel({
           placeholder='{"product":"Everyday Ribbed Tee","variant":"ERT-M-BLK","quantity":12,"size":"M"}'
           value={qrValue}
         />
+        <label className="mt-4 block">
+          <span className="form-label">Receive into warehouse</span>
+          <select
+            className="field"
+            onChange={(event) => setWarehouseId(event.target.value)}
+            value={warehouseId}
+          >
+            {data.locations
+              .filter((location) => location.active)
+              .map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+          </select>
+        </label>
         {qrPreview?.data && (
           <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
             <div className="flex items-center gap-2 font-semibold">
@@ -224,7 +247,7 @@ export function InventoryActionPanel({
             disabled={pending || !qrPreview?.data}
             onClick={() =>
               complete(
-                { action: 'qr-stock-in', qrPayload: qrValue, reference },
+                { action: 'qr-stock-in', qrPayload: qrValue, reference, warehouseId },
                 (result) =>
                   `${result?.quantity} units added to ${result?.sku}. New balance: ${result?.balance}.`,
               )
@@ -273,6 +296,22 @@ export function InventoryActionPanel({
           ))}
         </select>
       </label>
+      <label>
+        <span className="form-label">Warehouse</span>
+        <select
+          className="field"
+          onChange={(event) => setWarehouseId(event.target.value)}
+          value={warehouseId}
+        >
+          {data.locations
+            .filter((location) => location.active)
+            .map((location) => (
+              <option key={location.id} value={location.id}>
+                {location.name}
+              </option>
+            ))}
+        </select>
+      </label>
       <div className="grid gap-4 sm:grid-cols-2">
         <label>
           <span className="form-label">Quantity received</span>
@@ -297,7 +336,7 @@ export function InventoryActionPanel({
         <strong className="block text-slate-900">{selectedProduct?.name}</strong>
         <span className="mt-1 block">
           {selectedVariant?.sku} · {selectedVariant?.color} / {selectedVariant?.size} · current
-          stock {selectedVariant?.stock ?? 0}
+          stock at this warehouse {selectedStock}
         </span>
       </div>
       {error && <p className="form-error">{error}</p>}
@@ -317,6 +356,7 @@ export function InventoryActionPanel({
                 reference,
                 size: selectedVariant?.size,
                 variantId,
+                warehouseId,
               },
               (result) =>
                 `${result?.quantity} units added to ${result?.sku}. New balance: ${result?.balance}.`,

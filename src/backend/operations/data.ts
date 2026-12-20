@@ -2,6 +2,7 @@ import 'server-only'
 import { sql } from '@/lib/db'
 import { createSupabaseAuthStatelessClient } from '@/lib/supabase'
 import type { AppUser } from '@/backend/access/staff'
+import { movementClass, reorderPointFor } from '@/domain/inventory/rules'
 
 /**
  * Reads all operational data for the UI from the Supabase `public` schema.
@@ -69,16 +70,16 @@ type CatalogImageRow = {
 }
 
 export async function getOperationsData(_user?: AppUser, section?: string) {
-  const needsCatalog = !section || ['dashboard','products','inventory','sales-returns','suppliers','purchase-orders','planning','reports','scan'].includes(section)
+  const needsCatalog = !section || ['dashboard','products','inventory','materials-production','warehouses','sales-returns','suppliers','purchase-orders','planning','reports','scan'].includes(section)
   const needsActivity = !section || ['dashboard','inventory','sales-returns','planning','reports','scan'].includes(section)
-  const needsSupply = !section || ['dashboard','products','inventory','sales-returns','suppliers','purchase-orders','planning','reports','users','scan'].includes(section)
+  const needsSupply = !section || ['dashboard','products','inventory','materials-production','warehouses','couriers','sales-returns','suppliers','purchase-orders','planning','reports','integrations','users','scan'].includes(section)
   const needsOrders = !section || ['dashboard','sales-returns','reports'].includes(section)
   const needsReturns = !section || ['dashboard','sales-returns','reports'].includes(section)
   const [catalog, activity, supply, customerOrders, customerReturns, notifications] =
     await Promise.all([
       needsCatalog ? getCatalog() : Promise.resolve({ categories: [], products: [], sizeOptions: [], colors: [], sizeGroups: [], variants: [] } as Awaited<ReturnType<typeof getCatalog>>),
       needsActivity ? getActivity() : Promise.resolve({ transactions: [], sales: [], stockTimeline: [], salesAnalytics: [] } as Awaited<ReturnType<typeof getActivity>>),
-      needsSupply ? getSupplyChain() : Promise.resolve({ suppliers: [], supplierProducts: [], purchaseOrders: [], receipts: [], users: [] } as Awaited<ReturnType<typeof getSupplyChain>>),
+      needsSupply ? getSupplyChain() : Promise.resolve({ suppliers: [], supplierProducts: [], purchaseOrders: [], receipts: [], users: [], warehouses: [], locationInventory: [], transfers: [], materials: [], workOrders: [], integrations: [], channelMappings: [], emailOutbox: [], webhookEvents: [], couriers: [], plans: [] } as Awaited<ReturnType<typeof getSupplyChain>>),
       needsOrders ? getCustomerOrders() : Promise.resolve([] as Awaited<ReturnType<typeof getCustomerOrders>>),
       needsReturns ? getCustomerReturns() : Promise.resolve([] as Awaited<ReturnType<typeof getCustomerReturns>>),
       _user ? getNotifications(_user) : Promise.resolve([] as Awaited<ReturnType<typeof getNotifications>>),
@@ -96,8 +97,16 @@ export async function getOperationsData(_user?: AppUser, section?: string) {
     description: product.description,
   }))
 
+  const leadTimeByVariant = new Map<string, number>()
+  for (const supplierProduct of supply.supplierProducts) {
+    if (leadTimeByVariant.has(supplierProduct.variantId)) continue
+    const supplier = supply.suppliers.find((item) => item.id === supplierProduct.supplierId)
+    if (supplier) leadTimeByVariant.set(supplierProduct.variantId, supplier.leadTime)
+  }
+
   const variantRows = catalog.variants.map((variant) => {
     const product = productRows.find((item) => item.id === variant.productId)
+    const leadTimeDays = leadTimeByVariant.get(variant.id) ?? 7
     return {
       id: variant.id,
       productId: variant.productId,
@@ -116,16 +125,20 @@ export async function getOperationsData(_user?: AppUser, section?: string) {
       available: Math.max(0, variant.stock - variant.reserved),
       inbound: variant.inbound,
       recentSales: variant.recentSales,
-      reorderPoint: variant.reorderPoint,
+      reorderPoint: reorderPointFor({
+        unitsSold30Days: variant.recentSales,
+        leadTimeDays,
+        safetyStock: variant.safetyStock,
+      }),
       safetyStock: variant.safetyStock,
       price: variant.price,
       cost: variant.cost,
       movement:
-        variant.stock <= variant.reorderPoint
+        movementClass(variant.recentSales) === 'fast-moving'
           ? 'Fast-moving'
-          : variant.stock > variant.reorderPoint * 3
-            ? 'Slow-moving'
-            : 'Normal',
+          : movementClass(variant.recentSales) === 'normal'
+            ? 'Normal'
+            : 'Slow-moving',
     }
   })
 
@@ -160,40 +173,26 @@ export async function getOperationsData(_user?: AppUser, section?: string) {
     users: supply.users,
     stockTimeline: activity.stockTimeline,
     salesAnalytics: activity.salesAnalytics,
-    locations: [] as Array<{ id: string; name: string }>,
-    locationInventory: [],
-    transfers: [] as Array<{
-      id: string
-      number: string
-      source: string
-      destination: string
-      itemCount: number
-      shippedAt: string | null
-      status: string
-    }>,
-    materials: [] as Array<{
-      id: string
-      name: string
-      code: string
-      type: string
-      unit: string
-      onHand: number
-      reserved: number
-      available: number
-      reorderPoint: number
-    }>,
-    workOrders: [] as Array<{
-      id: string
-      number: string
-      status: string
-    }>,
-    integrations: [] as Array<{
-      id: string
-      name: string
-      category: string
-      status: string
-      result: string
-    }>,
+    locations: supply.warehouses.map((warehouse) => ({
+      id: warehouse.id,
+      name: warehouse.name,
+      code: warehouse.code,
+      address: warehouse.address,
+      contactPerson: warehouse.contactPerson,
+      contactPhone: warehouse.contactPhone,
+      isDefault: warehouse.isDefault,
+      active: warehouse.active,
+    })),
+    locationInventory: supply.locationInventory,
+    transfers: supply.transfers,
+    materials: supply.materials,
+    workOrders: supply.workOrders,
+    integrations: supply.integrations,
+    channelMappings: supply.channelMappings,
+    emailOutbox: supply.emailOutbox,
+    webhookEvents: supply.webhookEvents,
+    couriers: supply.couriers,
+    plans: supply.plans,
   }
 }
 
@@ -310,6 +309,9 @@ async function getCustomerReturns() {
       orderNumber: string
       status: string
       reason: string
+      condition: string
+      resolution: string
+      customerMessage: string | null
       decisionNote: string | null
       refundAmount: number | string
       refundReference: string | null
@@ -338,6 +340,9 @@ async function getCustomerReturns() {
       o.order_number as "orderNumber",
       r.status,
       r.reason,
+      r.condition,
+      r.resolution,
+      r.customer_message as "customerMessage",
       r.decision_note as "decisionNote",
       r.refund_amount as "refundAmount",
       r.refund_reference as "refundReference",
@@ -538,7 +543,15 @@ async function getCatalog(): Promise<CatalogRow> {
       join public.product_sizes ps on ps.product_size_id = v.product_size_id
       join public.sizes size on size.size_id = ps.size_id
       join public.colors color on color.color_id = v.color_id
-      left join public.inventory i on i.variant_id = v.variant_id
+      left join (
+        select
+          variant_id,
+          sum(quantity_on_hand) as quantity_on_hand,
+          sum(reorder_point) as reorder_point,
+          sum(safety_stock) as safety_stock
+        from public.inventory
+        group by variant_id
+      ) i on i.variant_id = v.variant_id
       order by v.variant_id
       limit 200
     )
@@ -762,7 +775,7 @@ async function getActivity() {
         t.transaction_date,
         v.sku,
         sum(t.quantity) over (
-          partition by t.variant_id
+          partition by t.variant_id, t.warehouse_id
           order by t.transaction_date, t.transaction_id
           rows between unbounded preceding and current row
         ) as balance
@@ -787,7 +800,8 @@ async function getActivity() {
           from public.inventory_transactions t
           where t.variant_id = si.variant_id
             and t.transaction_type = 'RETURN'
-            and t.remarks like 'SALE_ITEM:' || si.sale_item_id || ' ::%'
+            and (t.remarks like '% :: SALE_ITEM:' || si.sale_item_id
+              or t.remarks like 'SALE_ITEM:' || si.sale_item_id || ' ::%')
         ), 0) as returned
       from public.sale_items si
       join public.product_variants v on v.variant_id = si.variant_id
@@ -815,7 +829,8 @@ async function getActivity() {
               select sum(t.quantity)
               from public.inventory_transactions t
               where t.transaction_type = 'RETURN'
-                and t.remarks like 'SALE_ITEM:' || si.sale_item_id || ' ::%'
+                and (t.remarks like '% :: SALE_ITEM:' || si.sale_item_id
+                  or t.remarks like 'SALE_ITEM:' || si.sale_item_id || ' ::%')
             ), 0), 0)
           ) * si.unit_price
         end as returned_revenue
@@ -940,6 +955,33 @@ type SupplyRow = {
     phone: string
     leadTime: number
     status: string
+    province: string | null
+    city: string | null
+  }>
+  couriers: Array<{
+    id: string
+    name: string
+    code: string
+    prefix: string
+    contact: string | null
+    active: boolean
+    isDefault: boolean
+  }>
+  plans: Array<{
+    id: string
+    name: string
+    periodStart: string | null
+    periodEnd: string | null
+    status: string
+    notes: string | null
+    createdAt: string
+    items: Array<{
+      variantId: string
+      sku: string
+      product: string
+      plannedQuantity: number
+      reason: string | null
+    }>
   }>
   supplierProducts: Array<{
     id: string
@@ -990,6 +1032,8 @@ type SupplyRow = {
 async function getSupplyChain(): Promise<{
   suppliers: SupplyRow['suppliers']
   supplierProducts: SupplyRow['supplierProducts']
+  couriers: SupplyRow['couriers']
+  plans: SupplyRow['plans']
   purchaseOrders: Array<{
     id: string
     number: string
@@ -1012,16 +1056,130 @@ async function getSupplyChain(): Promise<{
   }>
   receipts: SupplyRow['receipts']
   users: Array<SupplyRow['users'][number] & { locations: string[] }>
+  warehouses: Array<{
+    id: string
+    code: string
+    name: string
+    address: string | null
+    contactPerson: string | null
+    contactPhone: string | null
+    isDefault: boolean
+    active: boolean
+  }>
+  locationInventory: Array<{
+    warehouseId: string
+    warehouse: string
+    warehouseCode: string
+    variantId: string
+    product: string
+    sku: string
+    size: string
+    color: string
+    onHand: number
+    reserved: number
+    available: number
+    reorderPoint: number
+    safetyStock: number
+  }>
+  transfers: Array<{
+    id: string
+    number: string
+    sourceWarehouseId: string
+    destinationWarehouseId: string
+    source: string
+    destination: string
+    itemCount: number
+    totalUnits: number
+    items: Array<{
+      variantId: string
+      sku: string
+      product: string
+      size: string
+      color: string
+      quantity: number
+    }>
+    shippedAt: string | null
+    receivedAt: string | null
+    createdAt: string
+    notes: string | null
+    status: string
+  }>
+  materials: Array<{
+    id: string
+    code: string
+    name: string
+    type: string
+    unit: string
+    onHand: number
+    reserved: number
+    available: number
+    reorderPoint: number
+    safetyStock: number
+    active: boolean
+  }>
+  workOrders: Array<{
+    id: string
+    number: string
+    productId: string | null
+    product: string
+    variantId: string | null
+    sku: string | null
+    warehouseId: string
+    warehouse: string
+    quantity: number
+    status: string
+    dueDate: string | null
+    notes: string | null
+    createdAt: string
+    materials: Array<{
+      materialId: string
+      material: string
+      unit: string
+      required: number
+      consumed: number
+    }>
+  }>
+  integrations: Array<{
+    id: string
+    provider: string
+    name: string
+    category: string
+    status: string
+    mode: string
+    result: string
+    lastSyncAt: string | null
+  }>
+  channelMappings: Array<{
+    id: string
+    provider: string
+    variantId: string
+    sku: string
+    product: string
+    externalProductId: string
+    externalSku: string
+  }>
+  emailOutbox: Array<{
+    id: string
+    toEmail: string
+    subject: string
+    template: string
+    status: string
+    error: string | null
+    createdAt: string
+    sentAt: string | null
+  }>
+  webhookEvents: Array<{
+    id: string
+    provider: string
+    eventType: string
+    status: string
+    signatureValid: boolean
+    error: string | null
+    receivedAt: string
+    payload: unknown
+  }>
 }> {
-  const rows = await sql<
-    {
-      suppliers: SupplyRow['suppliers']
-      supplierProducts: SupplyRow['supplierProducts']
-      purchaseOrders: SupplyRow['purchaseOrders']
-      receipts: SupplyRow['receipts']
-      users: SupplyRow['users']
-    }[]
-  >`
+  const rows = await sql`
     with po_list as (
       select
         po.purchase_order_id,
@@ -1061,12 +1219,54 @@ async function getSupplyChain(): Promise<{
           'contact', s.contact_person,
           'phone', s.contact_details,
           'leadTime', s.lead_time_days,
-          'status', s.status
+          'status', s.status,
+          'province', s.province,
+          'city', s.city
         ) as obj
         from public.suppliers s
         order by s.supplier_name
         limit 100
       ) x) as suppliers,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', c.courier_id,
+          'name', c.courier_name,
+          'code', c.courier_code,
+          'prefix', c.tracking_prefix,
+          'contact', c.contact,
+          'active', c.active,
+          'isDefault', c.is_default
+        ) as obj
+        from public.couriers c
+        order by c.is_default desc, c.courier_name
+      ) x) as couriers,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', pl.plan_id,
+          'name', pl.plan_name,
+          'periodStart', pl.period_start,
+          'periodEnd', pl.period_end,
+          'status', pl.status,
+          'notes', pl.notes,
+          'createdAt', pl.created_at,
+          'items', coalesce((
+            select json_agg(json_build_object(
+              'variantId', pi.variant_id,
+              'sku', v.sku,
+              'product', p.product_name,
+              'plannedQuantity', pi.planned_quantity,
+              'reason', pi.reason
+            ))
+            from public.plan_items pi
+            join public.product_variants v on v.variant_id = pi.variant_id
+            join public.products p on p.product_id = v.product_id
+            where pi.plan_id = pl.plan_id
+          ), '[]'::json)
+        ) as obj
+        from public.plans pl
+        order by pl.created_at desc, pl.plan_id desc
+        limit 50
+      ) x) as plans,
       (select coalesce(json_agg(x.obj), '[]'::json) from (
         select json_build_object(
           'id', sp.supplier_product_id,
@@ -1135,9 +1335,221 @@ async function getSupplyChain(): Promise<{
         from public.users u
         order by u.name
         limit 100
-      ) x) as users
+      ) x) as users,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', w.warehouse_id,
+          'code', w.warehouse_code,
+          'name', w.warehouse_name,
+          'address', w.address,
+          'contactPerson', w.contact_person,
+          'contactPhone', w.contact_phone,
+          'isDefault', w.is_default,
+          'active', w.active
+        ) as obj
+        from public.warehouses w
+        order by w.is_default desc, w.warehouse_name
+      ) x) as warehouses,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'warehouseId', i.warehouse_id,
+          'warehouse', w.warehouse_name,
+          'warehouseCode', w.warehouse_code,
+          'variantId', i.variant_id,
+          'product', p.product_name,
+          'sku', v.sku,
+          'size', v.size,
+          'color', v.color,
+          'onHand', i.quantity_on_hand,
+          'reserved', coalesce((
+            select sum(oi.quantity)
+            from public.customer_order_items oi
+            join public.customer_orders o on o.order_id = oi.order_id
+            where oi.variant_id = i.variant_id
+              and o.warehouse_id = i.warehouse_id
+              and o.status in ('pending_review', 'accepted', 'preparing')
+          ), 0),
+          'reorderPoint', i.reorder_point,
+          'safetyStock', i.safety_stock
+        ) as obj
+        from public.inventory i
+        join public.warehouses w on w.warehouse_id = i.warehouse_id
+        join public.product_variants v on v.variant_id = i.variant_id
+        join public.products p on p.product_id = v.product_id
+        order by w.is_default desc, w.warehouse_name, p.product_name, v.sku
+        limit 500
+      ) x) as "locationInventory",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', t.transfer_id,
+          'number', t.transfer_number,
+          'sourceWarehouseId', t.source_warehouse_id,
+          'destinationWarehouseId', t.destination_warehouse_id,
+          'source', sw.warehouse_name,
+          'destination', dw.warehouse_name,
+          'itemCount', coalesce((
+            select count(*) from public.warehouse_transfer_items ti
+            where ti.transfer_id = t.transfer_id
+          ), 0),
+          'totalUnits', coalesce((
+            select sum(ti.quantity) from public.warehouse_transfer_items ti
+            where ti.transfer_id = t.transfer_id
+          ), 0),
+          'items', coalesce((
+            select json_agg(json_build_object(
+              'variantId', v.variant_id,
+              'sku', v.sku,
+              'product', p.product_name,
+              'size', v.size,
+              'color', v.color,
+              'quantity', ti.quantity
+            ))
+            from public.warehouse_transfer_items ti
+            join public.product_variants v on v.variant_id = ti.variant_id
+            join public.products p on p.product_id = v.product_id
+            where ti.transfer_id = t.transfer_id
+          ), '[]'::json),
+          'shippedAt', t.shipped_at,
+          'receivedAt', t.received_at,
+          'createdAt', t.created_at,
+          'notes', t.notes,
+          'status', replace(t.status, '_', '-')
+        ) as obj
+        from public.warehouse_transfers t
+        join public.warehouses sw on sw.warehouse_id = t.source_warehouse_id
+        join public.warehouses dw on dw.warehouse_id = t.destination_warehouse_id
+        order by t.created_at desc, t.transfer_id desc
+        limit 100
+      ) x) as transfers,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', m.material_id,
+          'code', m.material_code,
+          'name', m.material_name,
+          'type', m.material_type,
+          'unit', m.unit,
+          'onHand', m.quantity_on_hand,
+          'reserved', coalesce((
+            select sum(wm.quantity_required - wm.quantity_consumed)
+            from public.work_order_materials wm
+            join public.work_orders wo on wo.work_order_id = wm.work_order_id
+            where wm.material_id = m.material_id
+              and wo.status in ('draft', 'released', 'in_progress')
+          ), 0),
+          'reorderPoint', m.reorder_point,
+          'safetyStock', m.safety_stock,
+          'active', m.active
+        ) as obj
+        from public.materials m
+        order by m.material_name
+        limit 200
+      ) x) as materials,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', wo.work_order_id,
+          'number', wo.work_order_number,
+          'productId', wo.product_id,
+          'product', coalesce(p.product_name, 'Unassigned product'),
+          'variantId', wo.variant_id,
+          'sku', v.sku,
+          'warehouseId', wo.warehouse_id,
+          'warehouse', w.warehouse_name,
+          'quantity', wo.quantity,
+          'status', replace(wo.status, '_', '-'),
+          'dueDate', wo.due_date,
+          'notes', wo.notes,
+          'createdAt', wo.created_at,
+          'materials', coalesce((
+            select json_agg(json_build_object(
+              'materialId', wm.material_id,
+              'material', m.material_name,
+              'unit', m.unit,
+              'required', wm.quantity_required,
+              'consumed', wm.quantity_consumed
+            ) order by wm.work_order_material_id)
+            from public.work_order_materials wm
+            join public.materials m on m.material_id = wm.material_id
+            where wm.work_order_id = wo.work_order_id
+          ), '[]'::json)
+        ) as obj
+        from public.work_orders wo
+        join public.warehouses w on w.warehouse_id = wo.warehouse_id
+        left join public.products p on p.product_id = wo.product_id
+        left join public.product_variants v on v.variant_id = wo.variant_id
+        order by wo.created_at desc, wo.work_order_id desc
+        limit 100
+      ) x) as "workOrders",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', ic.connection_id,
+          'provider', ic.provider,
+          'name', ic.display_name,
+          'category', case ic.provider
+            when 'tiktok-shop' then 'Sales channel'
+            when 'payment' then 'Payments'
+            when 'courier' then 'Shipping'
+            else 'Integration'
+          end,
+          'status', ic.status,
+          'mode', ic.mode,
+          'result', case
+            when ic.status = 'connected' and ic.mode = 'live' then 'Live mode unavailable; reconnect in simulated mode'
+            when ic.status = 'connected' then 'Simulated adapter active'
+            else 'Not connected'
+          end,
+          'lastSyncAt', ic.last_sync_at
+        ) as obj
+        from public.integration_connections ic
+        order by ic.connection_id
+      ) x) as integrations,
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', cm.mapping_id,
+          'provider', cm.provider,
+          'variantId', cm.variant_id,
+          'sku', v.sku,
+          'product', p.product_name,
+          'externalProductId', cm.external_product_id,
+          'externalSku', cm.external_sku
+        ) as obj
+        from public.channel_product_mappings cm
+        join public.product_variants v on v.variant_id = cm.variant_id
+        join public.products p on p.product_id = v.product_id
+        order by p.product_name, v.sku
+        limit 200
+      ) x) as "channelMappings",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', e.email_id,
+          'toEmail', e.to_email,
+          'subject', e.subject,
+          'template', e.template,
+          'status', e.status,
+          'error', e.error,
+          'createdAt', e.created_at,
+          'sentAt', e.sent_at
+        ) as obj
+        from public.email_outbox e
+        order by e.created_at desc, e.email_id desc
+        limit 50
+      ) x) as "emailOutbox",
+      (select coalesce(json_agg(x.obj), '[]'::json) from (
+        select json_build_object(
+          'id', ev.event_id,
+          'provider', ev.provider,
+          'eventType', ev.event_type,
+          'status', ev.status,
+          'signatureValid', ev.signature_valid,
+          'error', ev.error,
+          'receivedAt', ev.created_at,
+          'payload', ev.payload
+        ) as obj
+        from public.integration_webhook_events ev
+        order by ev.created_at desc, ev.event_id desc
+        limit 50
+      ) x) as "webhookEvents"
   `
-  const row = rows[0]
+  const row = rows[0] as Awaited<ReturnType<typeof getSupplyChain>> | undefined
   return {
     suppliers: (row?.suppliers ?? []).map((item) => ({
       id: String(item.id),
@@ -1146,6 +1558,33 @@ async function getSupplyChain(): Promise<{
       phone: item.phone,
       leadTime: toNumber(item.leadTime),
       status: item.status,
+      province: (item.province as string | null) ?? null,
+      city: (item.city as string | null) ?? null,
+    })),
+    couriers: (row?.couriers ?? []).map((item) => ({
+      id: String(item.id),
+      name: item.name,
+      code: item.code,
+      prefix: item.prefix,
+      contact: (item.contact as string | null) ?? null,
+      active: Boolean(item.active),
+      isDefault: Boolean(item.isDefault),
+    })),
+    plans: (row?.plans ?? []).map((item) => ({
+      id: String(item.id),
+      name: item.name,
+      periodStart: (item.periodStart as string | null) ?? null,
+      periodEnd: (item.periodEnd as string | null) ?? null,
+      status: item.status,
+      notes: (item.notes as string | null) ?? null,
+      createdAt: toISO(item.createdAt) ?? new Date().toISOString(),
+      items: ((item.items ?? []) as Array<Record<string, unknown>>).map((line) => ({
+        variantId: String(line.variantId),
+        sku: String(line.sku ?? ''),
+        product: String(line.product ?? ''),
+        plannedQuantity: toNumber(line.plannedQuantity),
+        reason: (line.reason as string | null) ?? null,
+      })),
     })),
     supplierProducts: (row?.supplierProducts ?? []).map((item) => ({
       id: String(item.id),
@@ -1202,6 +1641,136 @@ async function getSupplyChain(): Promise<{
       role: item.role,
       status: item.status,
       locations: [],
+    })),
+    warehouses: (row?.warehouses ?? []).map((item) => ({
+      id: String(item.id),
+      code: item.code,
+      name: item.name,
+      address: item.address ?? null,
+      contactPerson: item.contactPerson ?? null,
+      contactPhone: item.contactPhone ?? null,
+      isDefault: Boolean(item.isDefault),
+      active: Boolean(item.active),
+    })),
+    locationInventory: (row?.locationInventory ?? []).map((item) => {
+      const onHand = toNumber(item.onHand)
+      const reserved = toNumber(item.reserved)
+      return {
+        warehouseId: String(item.warehouseId),
+        warehouse: item.warehouse,
+        warehouseCode: item.warehouseCode,
+        variantId: String(item.variantId),
+        product: item.product,
+        sku: item.sku,
+        size: item.size,
+        color: item.color,
+        onHand,
+        reserved,
+        available: Math.max(0, onHand - reserved),
+        reorderPoint: toNumber(item.reorderPoint),
+        safetyStock: toNumber(item.safetyStock),
+      }
+    }),
+    transfers: (row?.transfers ?? []).map((item) => ({
+      id: String(item.id),
+      number: item.number,
+      sourceWarehouseId: String(item.sourceWarehouseId),
+      destinationWarehouseId: String(item.destinationWarehouseId),
+      source: item.source,
+      destination: item.destination,
+      itemCount: toNumber(item.itemCount),
+      totalUnits: toNumber(item.totalUnits),
+      items: ((item.items ?? []) as Array<Record<string, unknown>>).map((line) => ({
+        variantId: String(line.variantId),
+        sku: String(line.sku ?? ''),
+        product: String(line.product ?? ''),
+        size: String(line.size ?? ''),
+        color: String(line.color ?? ''),
+        quantity: toNumber(line.quantity),
+      })),
+      shippedAt: toISO(item.shippedAt),
+      receivedAt: toISO(item.receivedAt),
+      createdAt: toISO(item.createdAt) ?? new Date().toISOString(),
+      notes: item.notes ?? null,
+      status: item.status,
+    })),
+    materials: (row?.materials ?? []).map((item) => {
+      const onHand = toNumber(item.onHand)
+      const reserved = toNumber(item.reserved)
+      return {
+        id: String(item.id),
+        code: item.code,
+        name: item.name,
+        type: item.type,
+        unit: item.unit,
+        onHand,
+        reserved,
+        available: Math.max(0, onHand - reserved),
+        reorderPoint: toNumber(item.reorderPoint),
+        safetyStock: toNumber(item.safetyStock),
+        active: Boolean(item.active),
+      }
+    }),
+    workOrders: (row?.workOrders ?? []).map((item) => ({
+      id: String(item.id),
+      number: item.number,
+      productId: item.productId == null ? null : String(item.productId),
+      product: item.product,
+      variantId: item.variantId == null ? null : String(item.variantId),
+      sku: item.sku ?? null,
+      warehouseId: String(item.warehouseId),
+      warehouse: item.warehouse,
+      quantity: toNumber(item.quantity),
+      status: item.status,
+      dueDate: item.dueDate ? String(item.dueDate).slice(0, 10) : null,
+      notes: item.notes ?? null,
+      createdAt: toISO(item.createdAt) ?? new Date().toISOString(),
+      materials: (item.materials ?? []).map((line) => ({
+        materialId: String(line.materialId),
+        material: line.material,
+        unit: line.unit,
+        required: toNumber(line.required),
+        consumed: toNumber(line.consumed),
+      })),
+    })),
+    integrations: (row?.integrations ?? []).map((item) => ({
+      id: String(item.id),
+      provider: item.provider,
+      name: item.name,
+      category: item.category,
+      status: item.status,
+      mode: item.mode,
+      result: item.result,
+      lastSyncAt: toISO(item.lastSyncAt),
+    })),
+    channelMappings: (row?.channelMappings ?? []).map((item) => ({
+      id: String(item.id),
+      provider: item.provider,
+      variantId: String(item.variantId),
+      sku: item.sku,
+      product: item.product,
+      externalProductId: item.externalProductId,
+      externalSku: item.externalSku,
+    })),
+    emailOutbox: (row?.emailOutbox ?? []).map((item) => ({
+      id: String(item.id),
+      toEmail: item.toEmail,
+      subject: item.subject,
+      template: item.template,
+      status: item.status,
+      error: item.error ?? null,
+      createdAt: toISO(item.createdAt) ?? new Date().toISOString(),
+      sentAt: toISO(item.sentAt),
+    })),
+    webhookEvents: (row?.webhookEvents ?? []).map((item) => ({
+      id: String(item.id),
+      provider: item.provider,
+      eventType: item.eventType,
+      status: item.status,
+      signatureValid: Boolean(item.signatureValid),
+      error: item.error ?? null,
+      receivedAt: toISO(item.receivedAt) ?? new Date().toISOString(),
+      payload: item.payload ?? null,
     })),
   }
 }

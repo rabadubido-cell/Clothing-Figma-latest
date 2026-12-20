@@ -29,6 +29,9 @@ async function runOperation(body: Record<string, unknown>) {
 export function AdjustStockPanel({ data, onClose, onComplete, role }: Props) {
   const router = useRouter()
   const [variantId, setVariantId] = useState(data.variants[0]?.id ?? '')
+  const [warehouseId, setWarehouseId] = useState(
+    data.locations.find((location) => location.isDefault)?.id ?? data.locations[0]?.id ?? '',
+  )
   const [change, setChange] = useState(0)
   const [reason, setReason] = useState('')
   const [reference, setReference] = useState(
@@ -38,9 +41,13 @@ export function AdjustStockPanel({ data, onClose, onComplete, role }: Props) {
   const [pending, setPending] = useState(false)
 
   const selectedVariant = data.variants.find((variant) => variant.id === variantId)
+  const locationStock =
+    data.locationInventory.find(
+      (item) => item.variantId === variantId && item.warehouseId === warehouseId,
+    )?.onHand ?? 0
   const projected =
     selectedVariant !== undefined && Number.isInteger(change)
-      ? Math.max(0, selectedVariant.stock + change)
+      ? Math.max(0, locationStock + change)
       : null
 
   async function submit() {
@@ -54,6 +61,7 @@ export function AdjustStockPanel({ data, onClose, onComplete, role }: Props) {
         reason,
         reference,
         variantId,
+        warehouseId,
       })
       onComplete(
         `Stock for ${selectedVariant?.sku} adjusted. New balance: ${result?.balance}.`,
@@ -100,6 +108,21 @@ export function AdjustStockPanel({ data, onClose, onComplete, role }: Props) {
           ))}
         </select>
       </label>
+      <label>
+        <span className="form-label">Warehouse</span>
+        <select
+          className="field"
+          onChange={(event) => setWarehouseId(event.target.value)}
+          value={warehouseId}
+        >
+          {data.locations.map((location) => (
+            <option key={location.id} value={location.id}>
+              {location.name}
+              {location.active ? '' : ' (inactive)'}
+            </option>
+          ))}
+        </select>
+      </label>
       <div className="grid gap-4 sm:grid-cols-2">
         <label>
           <span className="form-label">Quantity change</span>
@@ -136,7 +159,7 @@ export function AdjustStockPanel({ data, onClose, onComplete, role }: Props) {
       <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
         <strong className="block text-slate-900">{selectedVariant?.sku}</strong>
         <span className="mt-1 block">
-          Current stock {selectedVariant?.stock ?? 0}
+          Current stock at this warehouse {locationStock}
           {projected !== null ? ` → ${projected} after this adjustment` : ''}
         </span>
       </div>

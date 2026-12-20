@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { begin, getCurrentUser } = vi.hoisted(() => ({
   begin: vi.fn(),
@@ -118,6 +118,11 @@ describe('catalog operations', () => {
       if (query.includes('lower(product_name)')) return []
       if (query.startsWith('insert into public.products')) return [{ product_id: 8 }]
       if (query.includes('join public.categories c')) return [{ category_name: 'Tops' }]
+      if (query.startsWith('insert into public.sizes'))
+        return [{ size_id: 3, size_name: 'M' }]
+      if (query.startsWith('select variant_id from public.product_variants')) {
+        return query.includes('product_size_id') ? [] : [{ variant_id: 51 }]
+      }
       if (query.startsWith('select size_id, size_system')) {
         return [{ size_id: 3, size_system: 'apparel_alpha' }]
       }
@@ -158,7 +163,8 @@ describe('catalog operations', () => {
         audience: 'unisex',
         variants: [
           {
-            sizeOptionId: '3',
+            size: 'M',
+            sizeSystem: 'apparel_alpha',
             color: 'Black',
             price: 500,
             cost: 200,
@@ -175,7 +181,7 @@ describe('catalog operations', () => {
     expect(body.result).toMatchObject({
       id: '8',
       name: 'Linen Tee',
-      variants: [{ id: '51', sku: 'TL-8-51-M-BLACK' }],
+      variants: 1,
     })
     const productInsert = statements.findIndex((query) =>
       query.startsWith('insert into public.products'),
@@ -400,7 +406,7 @@ describe('catalog operations', () => {
         return [{ sale_id: 4, variant_id: 8, quantity: 3 }]
       }
       if (query.startsWith('select order_reference, status')) {
-        return [{ order_reference: 'SALE-4', status: 'Completed' }]
+        return [{ order_reference: 'SALE-4', status: 'Completed', warehouse_id: 1 }]
       }
       if (query.includes('sum(t.quantity)')) return [{ returned: 1 }]
       if (query.includes('from public.product_variants v')) {
@@ -418,7 +424,7 @@ describe('catalog operations', () => {
           },
         ]
       }
-      if (query.startsWith('insert into public.inventory (variant_id, quantity_on_hand)')) return []
+      if (query.startsWith('insert into public.inventory (variant_id, warehouse_id')) return []
       if (query.startsWith('select quantity_on_hand')) return [{ quantity_on_hand: 5 }]
       if (query.startsWith('insert into public.inventory_transactions')) return []
       throw new Error(`Unexpected query: ${query}`)
@@ -1042,5 +1048,834 @@ describe('catalog operations', () => {
     expect(response.status).toBe(400)
     expect(body.error).toContain('unique quantity')
     expect(statements).toHaveLength(0)
+  })
+
+  it('rejects a stock transfer between the same warehouse without querying', async () => {
+    const { statements } = setupTransaction(() => {
+      throw new Error('The database should not be queried.')
+    })
+
+    const response = await handleOperation(
+      request('create-transfer', {
+        sourceWarehouseId: '1',
+        destinationWarehouseId: '1',
+        items: [{ variantId: '4', quantity: 1 }],
+      }),
+    )
+
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toContain('two different warehouses')
+    expect(statements).toHaveLength(0)
+  })
+
+  it('ships a pending transfer by posting one transfer-out ledger row per item', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select transfer_id, transfer_number')) {
+        return [
+          {
+            transfer_id: 9,
+            transfer_number: 'TR-0009',
+            source_warehouse_id: 1,
+            destination_warehouse_id: 2,
+            status: 'pending',
+          },
+        ]
+      }
+      if (query.startsWith('select variant_id, quantity from public.warehouse_transfer_items')) {
+        return [{ variant_id: 4, quantity: 2 }]
+      }
+      if (query.startsWith('select quantity_on_hand from public.inventory')) {
+        return [{ quantity_on_hand: 5 }]
+      }
+      if (query.startsWith('insert into public.inventory_transactions')) return []
+      if (query.startsWith('insert into public.inventory ')) return []
+      if (query.startsWith('update public.warehouse_transfers')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(request('ship-transfer', { transferId: '9' }))
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.result).toEqual({ id: '9', number: 'TR-0009', status: 'in_transit' })
+    const ledgerInsert = statements.findIndex((query) =>
+      query.startsWith('insert into public.inventory_transactions'),
+    )
+    expect(ledgerInsert).toBeGreaterThan(-1)
+    expect(bindings[ledgerInsert]).toEqual(
+      expect.arrayContaining([4, 1, 'TRANSFER_OUT', -2]),
+    )
+    expect(statements.some((query) => query.includes("status = 'in_transit'"))).toBe(true)
+  })
+
+  it('blocks starting a work order when a required material is short, before consuming anything', async () => {
+    const { statements } = setupTransaction((query) => {
+      if (query.startsWith('select work_order_id, work_order_number')) {
+        return [
+          {
+            work_order_id: 12,
+            work_order_number: 'WO-0012',
+            variant_id: 4,
+            warehouse_id: 1,
+            quantity: 10,
+            status: 'released',
+          },
+        ]
+      }
+      if (query.startsWith('select wm.work_order_material_id')) {
+        return [
+          {
+            work_order_material_id: 3,
+            material_id: 7,
+            quantity_required: 20,
+            quantity_consumed: 0,
+            quantity_on_hand: 5,
+            material_name: 'Cotton Twill',
+          },
+        ]
+      }
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('transition-work-order', { workOrderId: '12', workOrderAction: 'start' }),
+    )
+
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toContain('Not enough Cotton Twill')
+    expect(statements.some((query) => query.startsWith('update public.materials'))).toBe(false)
+    expect(statements.some((query) => query.startsWith('insert into public.material_transactions'))).toBe(false)
+  })
+})
+
+describe('warehouse-scoped inventory operations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getCurrentUser.mockResolvedValue(manager)
+  })
+
+  const variant = {
+    variant_id: 4,
+    product_id: 7,
+    product_name: 'Linen Tee',
+    sku: 'TL-7-4-M-BLACK',
+    size: 'M',
+    color: 'Black',
+    stock: 10,
+    reorder_point: 5,
+    safety_stock: 3,
+  }
+
+  it('adjusts stock in the selected warehouse and posts the matching ledger row', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.includes('from public.product_variants v')) return [variant]
+      if (query.startsWith('insert into public.inventory (variant_id, warehouse_id')) return []
+      if (query.startsWith('select quantity_on_hand from public.inventory')) {
+        return [{ quantity_on_hand: 10 }]
+      }
+      if (query.startsWith('insert into public.inventory_transactions')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('adjust-stock', {
+        variantId: '4',
+        warehouseId: '3',
+        change: -2,
+        reason: 'Damaged',
+        reference: 'ADJ-1',
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      variantId: '4',
+      warehouseId: '3',
+      balance: 8,
+    })
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.inventory_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([4, 3, 'staff-1', 'ADJUSTMENT', -2, 'Damaged :: ADJ-1'])
+  })
+
+  it('receives stock into the selected warehouse', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.includes('from public.product_variants v')) return [variant]
+      if (query.startsWith('insert into public.inventory (variant_id, warehouse_id')) return []
+      if (query.startsWith('select quantity_on_hand from public.inventory')) {
+        return [{ quantity_on_hand: 4 }]
+      }
+      if (query.startsWith('insert into public.inventory_transactions')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('stock-in', {
+        productId: '7',
+        size: 'M',
+        variantId: '4',
+        quantity: 3,
+        reference: 'RCPT-X',
+        warehouseId: '3',
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toMatchObject({ balance: 7, warehouseId: '3' })
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.inventory_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([
+      4,
+      3,
+      'staff-1',
+      'RECEIPT',
+      3,
+      'Stock received into inventory :: RCPT-X',
+    ])
+  })
+
+  it('records a sale against the selected warehouse', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select 1 from public.sales where order_reference')) return []
+      if (query.includes('from public.product_variants v')) return [variant]
+      if (query.startsWith('insert into public.sales')) return [{ sale_id: 21 }]
+      if (query.startsWith('insert into public.sale_items')) return []
+      if (query.startsWith('insert into public.inventory_transactions')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('record-sale', {
+        orderReference: 'ORD-9',
+        channel: 'In-store',
+        warehouseId: '3',
+        items: [{ variantId: '4', quantity: 2, unitPrice: 500 }],
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toMatchObject({
+      saleId: '21',
+      orderReference: 'ORD-9',
+      warehouseId: '3',
+      total: 1000,
+    })
+    const saleInsert = statements.findIndex((query) => query.startsWith('insert into public.sales'))
+    expect(bindings[saleInsert]).toContain(3)
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.inventory_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([
+      4,
+      3,
+      'staff-1',
+      'SALE',
+      -2,
+      'Sold via In-store :: ORD-9',
+    ])
+  })
+})
+
+describe('warehouses and transfers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getCurrentUser.mockResolvedValue(manager)
+  })
+
+  const variant = {
+    variant_id: 4,
+    product_id: 7,
+    product_name: 'Linen Tee',
+    sku: 'TL-7-4-M-BLACK',
+    size: 'M',
+    color: 'Black',
+    stock: 10,
+    reorder_point: 5,
+    safety_stock: 3,
+  }
+
+  it('creates a non-default warehouse with an uppercase code', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select 1 from public.warehouses')) return []
+      if (query.startsWith('insert into public.warehouses')) {
+        return [{ warehouse_id: 8, warehouse_code: 'CEBU' }]
+      }
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('create-warehouse', {
+        warehouseCode: 'cebu',
+        warehouseName: 'Cebu Hub',
+        address: 'Cebu City',
+        contactPerson: 'Ana',
+        contactPhone: '0912',
+        isDefault: true,
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({ id: '8', code: 'CEBU', name: 'Cebu Hub' })
+    const warehouseInsert = statements.findIndex((query) =>
+      query.startsWith('insert into public.warehouses'),
+    )
+    expect(bindings[warehouseInsert]).toEqual([
+      'CEBU',
+      'Cebu Hub',
+      'Cebu City',
+      'Ana',
+      '0912',
+    ])
+  })
+
+  it('only allows an active warehouse to become the default', async () => {
+    const { statements } = setupTransaction((query) => {
+      if (query.startsWith('select active from public.warehouses')) return [{ active: false }]
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('set-warehouse-default', { warehouseId: '8' }),
+    )
+
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toContain('Only an active warehouse')
+    expect(statements.some((query) => query.startsWith('update public.warehouses'))).toBe(false)
+  })
+
+  it('deactivates a non-default warehouse', async () => {
+    const { statements } = setupTransaction((query) => {
+      if (query.startsWith('select is_default from public.warehouses')) return [{ is_default: false }]
+      if (query.startsWith('update public.warehouses')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('set-warehouse-active', { warehouseId: '8', active: false }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({ id: '8', active: false })
+    expect(statements.some((query) => query.includes('set active ='))).toBe(true)
+  })
+
+  it('creates a pending transfer without posting stock until shipment', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select warehouse_id, active from public.warehouses')) {
+        return [
+          { warehouse_id: 2, active: true },
+          { warehouse_id: 3, active: true },
+        ]
+      }
+      if (query.includes('from public.product_variants v')) return [variant]
+      if (query.startsWith('insert into public.inventory (variant_id, warehouse_id')) return []
+      if (query.startsWith('select quantity_on_hand from public.inventory')) {
+        return [{ quantity_on_hand: 10 }]
+      }
+      if (query.startsWith('insert into public.warehouse_transfers')) {
+        return [{ transfer_id: 7, transfer_number: 'TR-000007' }]
+      }
+      if (query.startsWith('insert into public.warehouse_transfer_items')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('create-transfer', {
+        sourceWarehouseId: '2',
+        destinationWarehouseId: '3',
+        notes: 'Move',
+        items: [{ variantId: '4', quantity: 3 }],
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      id: '7',
+      number: 'TR-000007',
+      status: 'pending',
+    })
+    const itemInsert = statements.findIndex((query) =>
+      query.startsWith('insert into public.warehouse_transfer_items'),
+    )
+    expect(bindings[itemInsert]).toEqual([7, 4, 3])
+    expect(statements.some((query) => query.startsWith('insert into public.inventory_transactions'))).toBe(false)
+  })
+
+  it('receives an in-transit transfer into the destination warehouse', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select transfer_id, transfer_number')) {
+        return [
+          {
+            transfer_id: 9,
+            transfer_number: 'TR-000009',
+            source_warehouse_id: 2,
+            destination_warehouse_id: 3,
+            status: 'in_transit',
+          },
+        ]
+      }
+      if (query.startsWith('select variant_id, quantity from public.warehouse_transfer_items')) {
+        return [{ variant_id: 4, quantity: 2 }]
+      }
+      if (query.startsWith('insert into public.inventory (variant_id, warehouse_id')) return []
+      if (query.startsWith('select quantity_on_hand from public.inventory')) {
+        return [{ quantity_on_hand: 5 }]
+      }
+      if (query.startsWith('insert into public.inventory_transactions')) return []
+      if (query.startsWith('update public.warehouse_transfers')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(request('receive-transfer', { transferId: '9' }))
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      id: '9',
+      number: 'TR-000009',
+      status: 'received',
+    })
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.inventory_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([
+      4,
+      3,
+      'staff-1',
+      'TRANSFER_IN',
+      2,
+      'Stock transfer received :: TR-000009',
+    ])
+  })
+
+  it('cancels a pending transfer without posting stock', async () => {
+    const { statements } = setupTransaction((query) => {
+      if (query.startsWith('select transfer_id, transfer_number')) {
+        return [
+          {
+            transfer_id: 9,
+            transfer_number: 'TR-000009',
+            source_warehouse_id: 2,
+            destination_warehouse_id: 3,
+            status: 'pending',
+          },
+        ]
+      }
+      if (query.startsWith('select variant_id, quantity from public.warehouse_transfer_items')) {
+        return [{ variant_id: 4, quantity: 2 }]
+      }
+      if (query.startsWith('update public.warehouse_transfers')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(request('cancel-transfer', { transferId: '9' }))
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result.status).toBe('cancelled')
+    expect(statements.some((query) => query.startsWith('insert into public.inventory_transactions'))).toBe(false)
+  })
+})
+
+describe('materials, work orders, and integrations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getCurrentUser.mockResolvedValue(manager)
+  })
+
+  it('creates a material and records opening stock as an adjustment', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select 1 from public.materials')) return []
+      if (query.startsWith('insert into public.materials')) return [{ material_id: 11 }]
+      if (query.startsWith('insert into public.material_transactions')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('create-material', {
+        materialCode: 'cot-tw',
+        materialName: 'Cotton Twill',
+        materialType: 'Fabric',
+        unit: 'meters',
+        quantityOnHand: 25,
+        reorderPoint: 10,
+        safetyStock: 5,
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      id: '11',
+      code: 'COT-TW',
+      name: 'Cotton Twill',
+    })
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.material_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([11, 25, 'staff-1'])
+  })
+
+  it('receives material quantity and records a receipt transaction', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('update public.materials')) return [{ quantity_on_hand: 35 }]
+      if (query.startsWith('insert into public.material_transactions')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('receive-material', { materialId: '11', quantity: 10, reference: 'Delivery 1' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({ id: '11', onHand: 35 })
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.material_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([11, 10, 'Delivery 1', 'staff-1'])
+  })
+
+  it('adjusts material quantity only when stock stays non-negative', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('update public.materials')) return [{ quantity_on_hand: 8 }]
+      if (query.startsWith('insert into public.material_transactions')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('adjust-material', { materialId: '11', change: -2, reason: 'Cycle count' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({ id: '11', onHand: 8 })
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.material_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([11, -2, 'Cycle count', 'staff-1'])
+  })
+
+  it('creates a draft work order with material requirements', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select active from public.warehouses')) return [{ active: true }]
+      if (query.startsWith('select variant_id, product_id from public.product_variants')) {
+        return [{ variant_id: 4, product_id: 7 }]
+      }
+      if (query.startsWith('select material_id from public.materials')) return [{ material_id: 9 }]
+      if (query.startsWith('insert into public.work_orders')) {
+        return [{ work_order_id: 12, work_order_number: 'WO-0012' }]
+      }
+      if (query.startsWith('insert into public.work_order_materials')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('create-work-order', {
+        variantId: '4',
+        warehouseId: '2',
+        quantity: 5,
+        dueDate: '2026-12-31',
+        notes: 'Batch',
+        materials: [{ materialId: '9', quantityRequired: 4 }],
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      id: '12',
+      number: 'WO-0012',
+      status: 'draft',
+    })
+    const orderInsert = statements.findIndex((query) =>
+      query.startsWith('insert into public.work_orders'),
+    )
+    expect(bindings[orderInsert]).toEqual([7, 4, 2, 5, '2026-12-31', 'Batch', 'staff-1'])
+    const materialInsert = statements.findIndex((query) =>
+      query.startsWith('insert into public.work_order_materials'),
+    )
+    expect(bindings[materialInsert]).toEqual([12, 9, 4])
+  })
+
+  it('starts a released work order by consuming only the outstanding material', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select work_order_id, work_order_number')) {
+        return [
+          {
+            work_order_id: 12,
+            work_order_number: 'WO-0012',
+            variant_id: 4,
+            warehouse_id: 1,
+            quantity: 10,
+            status: 'released',
+          },
+        ]
+      }
+      if (query.startsWith('select wm.work_order_material_id')) {
+        return [
+          {
+            work_order_material_id: 3,
+            material_id: 9,
+            quantity_required: 20,
+            quantity_consumed: 5,
+            quantity_on_hand: 30,
+            material_name: 'Cotton Twill',
+          },
+        ]
+      }
+      if (query.startsWith('update public.materials')) return []
+      if (query.startsWith('update public.work_order_materials')) return []
+      if (query.startsWith('insert into public.material_transactions')) return []
+      if (query.startsWith('update public.work_orders')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('transition-work-order', { workOrderId: '12', workOrderAction: 'start' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result.status).toBe('in_progress')
+    const materialsUpdate = statements.findIndex((query) =>
+      query.startsWith('update public.materials'),
+    )
+    expect(bindings[materialsUpdate]).toEqual([15, 9])
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.material_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([
+      9,
+      15,
+      'Consumed by work order WO-0012',
+      'staff-1',
+    ])
+    expect(statements.some((query) => query.includes("status = 'in_progress'"))).toBe(true)
+  })
+
+  it('completes a work order by posting finished stock to its warehouse', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select work_order_id, work_order_number')) {
+        return [
+          {
+            work_order_id: 12,
+            work_order_number: 'WO-0012',
+            variant_id: 4,
+            warehouse_id: 2,
+            quantity: 10,
+            status: 'in_progress',
+          },
+        ]
+      }
+      if (query.startsWith('insert into public.inventory (variant_id, warehouse_id')) return []
+      if (query.startsWith('select quantity_on_hand from public.inventory')) {
+        return [{ quantity_on_hand: 4 }]
+      }
+      if (query.startsWith('insert into public.inventory_transactions')) return []
+      if (query.startsWith('update public.work_orders')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('transition-work-order', { workOrderId: '12', workOrderAction: 'complete' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result.status).toBe('completed')
+    const ledger = statements.findIndex((query) =>
+      query.startsWith('insert into public.inventory_transactions'),
+    )
+    expect(bindings[ledger]).toEqual([
+      4,
+      2,
+      'staff-1',
+      'PRODUCTION',
+      10,
+      'Finished goods completed :: WO-0012',
+    ])
+  })
+
+  it('updates an integration connection in simulated mode', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('update public.integration_connections')) {
+        return [
+          {
+            connection_id: 2,
+            provider: 'payment',
+            display_name: 'Pay',
+            status: 'connected',
+            mode: 'simulated',
+            last_sync_at: null,
+          },
+        ]
+      }
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('set-integration-connection', {
+        provider: 'payment',
+        connected: true,
+        mode: 'simulated',
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      id: '2',
+      provider: 'payment',
+      status: 'connected',
+      mode: 'simulated',
+    })
+    const update = statements.findIndex((query) =>
+      query.startsWith('update public.integration_connections'),
+    )
+    expect(bindings[update]).toEqual(['connected', 'simulated', 'staff-1', 'payment'])
+  })
+
+  it('rejects live integration mode when provider credentials are missing', async () => {
+    const previousProvider = process.env.PAYMENT_PROVIDER_SECRET_KEY
+    const previousWebhook = process.env.PAYMENT_WEBHOOK_SECRET
+    delete process.env.PAYMENT_PROVIDER_SECRET_KEY
+    delete process.env.PAYMENT_WEBHOOK_SECRET
+    try {
+      const { statements } = setupTransaction(() => {
+        throw new Error('The database should not be queried.')
+      })
+
+      const response = await handleOperation(
+        request('set-integration-connection', {
+          provider: 'payment',
+          connected: true,
+          mode: 'live',
+        }),
+      )
+
+      expect(response.status).toBe(400)
+      expect((await response.json()).error).toContain('requires provider credentials')
+      expect(statements).toHaveLength(0)
+    } finally {
+      if (previousProvider === undefined) delete process.env.PAYMENT_PROVIDER_SECRET_KEY
+      else process.env.PAYMENT_PROVIDER_SECRET_KEY = previousProvider
+      if (previousWebhook === undefined) delete process.env.PAYMENT_WEBHOOK_SECRET
+      else process.env.PAYMENT_WEBHOOK_SECRET = previousWebhook
+    }
+  })
+
+  it('rejects live integration mode even when credentials are configured', async () => {
+    const previousProvider = process.env.PAYMENT_PROVIDER_SECRET_KEY
+    const previousWebhook = process.env.PAYMENT_WEBHOOK_SECRET
+    process.env.PAYMENT_PROVIDER_SECRET_KEY = 'configured'
+    process.env.PAYMENT_WEBHOOK_SECRET = 'configured'
+    try {
+      const { statements } = setupTransaction(() => {
+        throw new Error('The database should not be queried.')
+      })
+
+      const response = await handleOperation(
+        request('set-integration-connection', {
+          provider: 'payment',
+          connected: true,
+          mode: 'live',
+        }),
+      )
+
+      expect(response.status).toBe(400)
+      expect((await response.json()).error).toContain('not enabled yet')
+      expect(statements).toHaveLength(0)
+    } finally {
+      if (previousProvider === undefined) delete process.env.PAYMENT_PROVIDER_SECRET_KEY
+      else process.env.PAYMENT_PROVIDER_SECRET_KEY = previousProvider
+      if (previousWebhook === undefined) delete process.env.PAYMENT_WEBHOOK_SECRET
+      else process.env.PAYMENT_WEBHOOK_SECRET = previousWebhook
+    }
+  })
+
+  it('upserts a channel mapping for an existing variant', async () => {
+    const { bindings, statements } = setupTransaction((query) => {
+      if (query.startsWith('select 1 from public.product_variants where variant_id')) return [{}]
+      if (query.startsWith('select variant_id from public.channel_product_mappings')) return []
+      if (query.startsWith('insert into public.channel_product_mappings')) {
+        return [
+          {
+            mapping_id: 5,
+            provider: 'tiktok-shop',
+            variant_id: 4,
+            external_product_id: 'TT-P',
+            external_sku: 'TT-S',
+          },
+        ]
+      }
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('upsert-channel-mapping', {
+        variantId: '4',
+        externalProductId: 'TT-P',
+        externalSku: 'TT-S',
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({
+      id: '5',
+      provider: 'tiktok-shop',
+      variantId: '4',
+      externalProductId: 'TT-P',
+      externalSku: 'TT-S',
+    })
+    const insert = statements.findIndex((query) =>
+      query.startsWith('insert into public.channel_product_mappings'),
+    )
+    expect(bindings[insert]).toEqual(['tiktok-shop', 4, 'TT-P', 'TT-S'])
+  })
+
+  it('deletes a channel mapping by id', async () => {
+    setupTransaction((query) => {
+      if (query.startsWith('delete from public.channel_product_mappings')) {
+        return [{ mapping_id: 5 }]
+      }
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(
+      request('delete-channel-mapping', { mappingId: '5' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({ id: '5', deleted: true })
+  })
+
+  it('marks queued email outbox rows as simulated', async () => {
+    const { statements } = setupTransaction((query) => {
+      if (query.startsWith('select email_id, to_email, subject, body_text, template, attempts')) {
+        return [
+          {
+            email_id: 1,
+            to_email: 'one@example.test',
+            subject: 'One',
+            body_text: 'Body',
+            template: 'order-status',
+            attempts: 0,
+          },
+          {
+            email_id: 2,
+            to_email: 'two@example.test',
+            subject: 'Two',
+            body_text: 'Body',
+            template: 'order-status',
+            attempts: 0,
+          },
+        ]
+      }
+      if (query.startsWith('update public.email_outbox')) return []
+      throw new Error(`Unexpected query: ${query}`)
+    })
+
+    const response = await handleOperation(request('process-email-outbox', {}))
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).result).toEqual({ processed: 2 })
+    const updates = statements.filter((query) => query.startsWith('update public.email_outbox'))
+    expect(updates).toHaveLength(2)
+    expect(updates[0]).toContain("status = 'simulated'")
+    expect(updates[0]).toContain('simulated-email')
   })
 })

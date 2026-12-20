@@ -47,22 +47,13 @@ export function PurchaseOrderDraftPanel({ data, initialSku, onClose, onComplete,
     ) ?? data.supplierProducts.find((item) => item.supplierId === initialSupplier?.id)
   const [supplierId, setSupplierId] = useState(initialSupplier?.id ?? '')
   const [variantId, setVariantId] = useState(initialSupplierProduct?.variantId ?? '')
-  const [quantity, setQuantity] = useState(() => {
-    const variant = initialVariant
-    if (!variant) return 1
-    const suggested = Math.max(
-      0,
-      variant.reorderPoint +
-        variant.safetyStock +
-        variant.recentSales -
-        variant.stock -
-        variant.inbound,
-    )
-    return suggested > 0 ? suggested : 1
-  })
+  const [quantity, setQuantity] = useState(200)
   const [unitCost, setUnitCost] = useState(
     initialSupplierProduct?.unitCost ?? initialVariant?.cost ?? 0,
   )
+  const [batch, setBatch] = useState<
+    { variantId: string; quantity: number; unitCost: number }[]
+  >([])
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
 
@@ -82,15 +73,33 @@ export function PurchaseOrderDraftPanel({ data, initialSku, onClose, onComplete,
     setPending(true)
     setError('')
     try {
+      const merged = new Map<string, { variantId: string; quantity: number; unitCost: number }>()
+      for (const line of [...batch, { variantId, quantity, unitCost }]) {
+        if (!line.variantId || line.quantity <= 0) continue
+        const previous = merged.get(line.variantId)
+        merged.set(
+          line.variantId,
+          previous
+            ? { ...line, quantity: previous.quantity + line.quantity }
+            : { variantId: line.variantId, quantity: line.quantity, unitCost: line.unitCost },
+        )
+      }
+      const items = [...merged.values()]
+      if (!items.length) {
+        setError('Add at least one item to the purchase order.')
+        return
+      }
       const result = await runOperation({
         action: 'create-purchase-order',
-        quantity,
         supplierId: selectedSupplierId,
-        unitCost,
-        variantId,
+        items: items.map((line) => ({
+          variantId: line.variantId,
+          quantity: line.quantity,
+          unitCost: line.unitCost,
+        })),
       })
       onComplete(
-        `Draft ${result?.number} created for ${result?.sku} (${quantity} units). It stays in Draft until submitted for approval.`,
+        `Draft ${result?.number} created with ${items.length} item(s). It stays in Draft until submitted for approval.`,
       )
       router.refresh()
       onClose()
@@ -137,9 +146,14 @@ export function PurchaseOrderDraftPanel({ data, initialSku, onClose, onComplete,
           }}
           value={selectedSupplierId}
         >
-          {activeSuppliers.map((supplier) => (
-            <option key={supplier.id} value={supplier.id}>
+          {data.suppliers.map((supplier) => (
+            <option
+              disabled={supplier.status !== 'Active'}
+              key={supplier.id}
+              value={supplier.id}
+            >
               {supplier.name} · lead time {supplier.leadTime} days
+              {supplier.status !== 'Active' ? ' (inactive)' : ''}
             </option>
           ))}
         </select>
@@ -213,6 +227,53 @@ export function PurchaseOrderDraftPanel({ data, initialSku, onClose, onComplete,
           drafting an order.
         </p>
       )}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="form-label">Order lines</span>
+          <button
+            className="secondary-button"
+            disabled={!variantId || quantity < 1}
+            onClick={() => {
+              if (!variantId || quantity < 1) return
+              setBatch((lines) => [
+                ...lines.filter((line) => line.variantId !== variantId),
+                { variantId, quantity, unitCost },
+              ])
+            }}
+            type="button"
+          >
+            Add line
+          </button>
+        </div>
+        {batch.length ? (
+          <ul className="space-y-1 text-sm text-slate-600">
+            {batch.map((line) => {
+              const variant = data.variants.find((item) => item.id === line.variantId)
+              return (
+                <li className="flex items-center justify-between gap-2" key={line.variantId}>
+                  <span>
+                    {variant?.sku ?? line.variantId} × {line.quantity} @ {line.unitCost}
+                  </span>
+                  <button
+                    className="text-action"
+                    onClick={() =>
+                      setBatch((lines) => lines.filter((item) => item.variantId !== line.variantId))
+                    }
+                    type="button"
+                  >
+                    Remove
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="text-sm text-slate-500">
+            Add the current variant as a line, then switch to another variant to order several
+            products on one purchase order.
+          </p>
+        )}
+      </div>
       {error && <p className="form-error">{error}</p>}
       <div className="drawer-actions">
         <button className="secondary-button" onClick={onClose} type="button">

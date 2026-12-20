@@ -31,6 +31,8 @@ import {
   Sun,
   ShoppingBag,
   SlidersHorizontal,
+  Pencil,
+  Power,
   Trash2,
   Truck,
   Undo2,
@@ -54,16 +56,25 @@ import { ReceiveItemsPanel } from './purchase-orders/ReceiveItemsPanel'
 import { UserAccountPanel } from './users/UserAccountPanel'
 import { SupplierEditorPanel } from './suppliers/SupplierEditorPanel'
 import { SupplierCatalogPanel } from './suppliers/SupplierCatalogPanel'
+import { WarehousesPanel } from './warehouses/WarehousesPanel'
+import { MaterialsProductionPanel } from './production/MaterialsProductionPanel'
+import { IntegrationsPanel } from './integrations/IntegrationsPanel'
+import { CourierPanel } from './couriers/CourierPanel'
+import { LowStockPanel } from './LowStockPanel'
+import { DiscrepancyLog } from './discrepancy-log/DiscrepancyLog'
 import { matchesCatalogProductQuery } from '@/domain/catalog/search'
 import { SalesPerformanceCharts } from './charts/SalesPerformanceCharts'
+import { FormModal } from './FormModal'
+import { configureProductNav } from './product-nav'
+import { SkuLink } from './SkuLink'
 
 const nav = [
   ['dashboard', 'Dashboard', LayoutDashboard],
   ['products', 'Products', ShoppingBag],
   ['inventory', 'Inventory', Boxes],
-  // Hidden until the schema has backing tables — see [section]/page.tsx.
-  // ['materials-production', 'Materials & Production', Factory],
-  // ['warehouses', 'Warehouses', Warehouse],
+  ['materials-production', 'Materials & Production', Factory],
+  ['warehouses', 'Warehouses', Warehouse],
+  ['couriers', 'Couriers', Truck],
   ['sales-returns', 'Sales & Returns', CircleDollarSign],
   ['suppliers', 'Suppliers', Truck],
   ['purchase-orders', 'Purchase Orders', ClipboardList],
@@ -85,6 +96,7 @@ const titles: Record<string, [string, string]> = {
     'Warehouses & 3PL',
     'Balance stock across internal, partner, and returns locations.',
   ],
+  couriers: ['Couriers', 'Manage carriers for order handoff and tracking numbers.'],
   'sales-returns': [
     'Sales & Returns',
     'Review channel orders and route returns by condition and destination.',
@@ -237,6 +249,13 @@ export function OperationsApp({
       window.setTimeout(() => setNotice(''), 3200)
     }
   }, [initialTheme])
+
+  useEffect(() => {
+    configureProductNav(
+      (productId) => setDrawer({ type: 'product-details', productId }),
+      data.variants,
+    )
+  }, [data.variants])
 
   const lowStock = data.variants.filter((item) => item.available <= item.reorderPoint)
   const totalUnits = data.variants.reduce((sum, item) => sum + item.stock, 0)
@@ -519,15 +538,19 @@ export function OperationsApp({
           </header>
 
           {section === 'dashboard' && (
-            <Dashboard
-              data={data}
-              inboundUnits={inboundUnits}
-              lowStock={lowStock}
-              openPoUnits={openPoUnits}
-              reservedUnits={reservedUnits}
-              totalUnits={totalUnits}
-              onDraftPO={(sku) => setDrawer({ type: 'po-draft', sku })}
-            />
+            <div className="space-y-6">
+              <Dashboard
+                data={data}
+                inboundUnits={inboundUnits}
+                lowStock={lowStock}
+                openPoUnits={openPoUnits}
+                reservedUnits={reservedUnits}
+                totalUnits={totalUnits}
+                onDraftPO={(sku) => setDrawer({ type: 'po-draft', sku })}
+                onOpenProduct={(productId) => setDrawer({ type: 'product-details', productId })}
+              />
+              <LowStockPanel />
+            </div>
           )}
           {section === 'products' && (
             <ProductsView
@@ -548,13 +571,25 @@ export function OperationsApp({
               role={user.role}
             />
           )}
-          {/* Hidden until the schema has backing tables.
-          {section === 'materials-production' && <MaterialsProductionView data={data} />}
-          {section === 'warehouses' && <WarehousesView data={data} />}
-          */}
+          {section === 'materials-production' &&
+            (data.materials.length || data.workOrders.length ? (
+              <MaterialsProductionPanel data={data} role={user.role} onComplete={showNotice} />
+            ) : (
+              <MaterialsProductionView data={data} />
+            ))}
+          {section === 'warehouses' &&
+            (data.locations.length || data.transfers.length ? (
+              <WarehousesPanel data={data} role={user.role} onComplete={showNotice} />
+            ) : (
+              <WarehousesView data={data} />
+            ))}
+          {section === 'couriers' && (
+            <CourierPanel data={data} role={user.role} onComplete={showNotice} />
+          )}
           {section === 'sales-returns' && (
             <div className="space-y-6">
               <CustomerOrdersView
+                couriers={data.couriers}
                 orders={data.customerOrders}
                 role={user.role}
                 variants={data.variants}
@@ -592,7 +627,12 @@ export function OperationsApp({
             <PlanningView data={data} onDraftPO={(sku) => setDrawer({ type: 'po-draft', sku })} />
           )}
           {section === 'reports' && <ReportsView data={data} />}
-          {section === 'integrations' && <IntegrationsView data={data} />}
+          {section === 'integrations' &&
+            (data.integrations.length ? (
+              <IntegrationsPanel data={data} role={user.role} onComplete={showNotice} />
+            ) : (
+              <IntegrationsView data={data} />
+            ))}
           {section === 'users' && (
             <UsersView
               data={data}
@@ -665,6 +705,7 @@ export function OperationsApp({
             onComplete={showNotice}
             role={user.role}
           />
+          <DiscrepancyLog poId={drawer.po.id} />
         </Drawer>
       )}
       {drawer?.type === 'scan' && (
@@ -707,6 +748,7 @@ export function OperationsApp({
       )}
       {drawer?.type === 'product-details' && (
         <Drawer
+          centered
           onClose={() => setDrawer(null)}
           subtitle={
             detailProduct
@@ -840,6 +882,7 @@ function Dashboard({
   openPoUnits,
   lowStock,
   onDraftPO,
+  onOpenProduct,
 }: {
   data: OperationsData
   totalUnits: number
@@ -848,6 +891,7 @@ function Dashboard({
   openPoUnits: number
   lowStock: OperationsData['variants']
   onDraftPO: (sku: string) => void
+  onOpenProduct: (productId: string) => void
 }) {
   const brokenRuns = new Set(lowStock.map((item) => item.productId)).size
   const openOrders = data.purchaseOrders.filter(
@@ -896,6 +940,12 @@ function Dashboard({
           detail="Recorded return events"
         />
         <Metric
+          alert
+          label="Damaged returns"
+          value={data.customerReturns.filter((item) => item.condition === 'damaged').length}
+          detail="Held in Returns / Quarantine"
+        />
+        <Metric
           label="Recorded sales"
           value={data.sales.length}
           detail={`${recentSales} units · ${money(grossSales)} gross`}
@@ -909,18 +959,18 @@ function Dashboard({
             subtitle="Live balances from the inventory table"
             title="Inventory health"
           />
-          <div className="grid gap-6 px-5 pb-5 md:grid-cols-[1.5fr_.75fr]">
+          <div className="space-y-4 px-5 pb-5">
             <div className="chart-shell">
               <StockTimelineChart timeline={data.stockTimeline} />
             </div>
-            <div className="space-y-3 self-center">
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
               <ChartLegend color="bg-teal-600" label="On hand" value={totalUnits} />
               <ChartLegend color="bg-sky-400" label="Inbound" value={inboundUnits} />
               <ChartLegend color="bg-amber-400" label="Reserved" value={reservedUnits} />
-              <div className="mt-5 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
-                The line tracks total units on hand across the last 30 days, reconstructed from the
-                inventory ledger.
-              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
+              The line tracks total units on hand across the last 30 days, reconstructed from the
+              inventory ledger.
             </div>
           </div>
         </section>
@@ -990,6 +1040,7 @@ function Dashboard({
       <div className="grid gap-6 xl:grid-cols-[1.15fr_.85fr]">
         <section className="surface">
           <SectionHeading
+            action={<Link href="/admin/inventory">Open inventory</Link>}
             subtitle="Low availability and broken size runs"
             title="Exceptions requiring attention"
           />
@@ -1000,9 +1051,13 @@ function Dashboard({
                   <AlertTriangle size={16} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-900">
+                  <button
+                    className="block truncate text-left text-sm font-semibold text-slate-900 hover:underline"
+                    onClick={() => onOpenProduct(item.productId)}
+                    type="button"
+                  >
                     {item.product} · {item.color} / {item.size}
-                  </p>
+                  </button>
                   <p className="mt-1 text-xs text-slate-500">
                     {item.available} available · reorder at {item.reorderPoint}
                   </p>
@@ -1021,7 +1076,11 @@ function Dashboard({
           </div>
         </section>
         <section className="surface">
-          <SectionHeading subtitle="Purchase orders in flight" title="Inbound shipments" />
+          <SectionHeading
+            action={<Link href="/admin/purchase-orders">Open purchase orders</Link>}
+            subtitle="Purchase orders in flight"
+            title="Inbound shipments"
+          />
           <div className="divide-y divide-slate-100 px-5">
             {data.purchaseOrders.slice(0, 4).map((po) => (
               <div className="flex items-center gap-4 py-4" key={po.id}>
@@ -1046,6 +1105,7 @@ function Dashboard({
 
       <div className="grid gap-6 lg:grid-cols-2">
         <DataList
+          action={<Link href="/admin/inventory">Open inventory</Link>}
           empty="No movements yet"
           rows={data.transactions.slice(0, 5).map((item) => ({
             title: `${item.sku} · ${human(item.type)}`,
@@ -1056,6 +1116,7 @@ function Dashboard({
           title="Recent stock movements"
         />
         <DataList
+          action={<Link href="/admin/integrations">Open integrations</Link>}
           empty="No integrations configured"
           rows={data.integrations.slice(0, 5).map((integration) => ({
             title: integration.name,
@@ -1434,7 +1495,7 @@ function InventoryView({
             ]}
             rows={filteredVariants.map((item) => [
               <div key="variant">
-                <strong>{item.sku}</strong>
+                <strong><SkuLink sku={item.sku} /></strong>
                 <small>
                   {item.color} / {item.size}
                 </small>
@@ -1505,7 +1566,7 @@ function InventoryView({
           columns={['Date', 'Variant', 'Event', 'Reference', 'Change', 'Balance']}
           rows={data.transactions.map((item) => [
             formatDate(item.date),
-            <strong key="sku">{item.sku}</strong>,
+            <strong key="sku"><SkuLink sku={item.sku} /></strong>,
             <Status key="type" value={item.type} />,
             item.reference,
             <strong className={item.quantity > 0 ? 'text-emerald-700' : 'text-red-700'} key="qty">
@@ -1548,8 +1609,8 @@ function MaterialsProductionView({ data }: { data: OperationsData }) {
           ])}
           empty={
             <Empty
-              title="No materials tracked yet"
-              body="Material stock tables are not part of the current database schema."
+              title="No data available"
+              body="No materials have been recorded yet. Reload the page if this looks like a connection problem."
             />
           }
         />
@@ -1557,8 +1618,8 @@ function MaterialsProductionView({ data }: { data: OperationsData }) {
       <section className="surface">
         <SectionHeading subtitle="Open production work" title="Work orders" />
         <Empty
-          title="No work orders tracked yet"
-          body="Production work-order tables are not part of the current database schema."
+          title="No data available"
+          body="No production work orders have been recorded yet. Reload the page if this looks like a connection problem."
         />
       </section>
     </div>
@@ -1571,8 +1632,8 @@ function WarehousesView({ data }: { data: OperationsData }) {
       <section className="surface">
         <SectionHeading subtitle="Internal, partner, and returns locations" title="Locations" />
         <Empty
-          title="No locations configured yet"
-          body="Location and transfer tables are not part of the current database schema. Stock is tracked in a single warehouse."
+          title="No data available"
+          body="No warehouse locations have been configured yet. Reload the page if this looks like a connection problem."
         />
       </section>
       <section className="surface">
@@ -1611,6 +1672,8 @@ function SalesReturnsView({
   onRecordSale: () => void
   onReturn: (reference: string) => void
 }) {
+  const [viewSaleId, setViewSaleId] = useState('')
+  const viewSale = data.sales.find((sale) => sale.id === viewSaleId)
   const returnedUnits = data.transactions
     .filter((item) => item.type === 'return')
     .reduce((sum, item) => sum + item.quantity, 0)
@@ -1633,6 +1696,14 @@ function SalesReturnsView({
             money(sale.total),
             <Status key="status" value={sale.status} />,
             <Status key="sync" value={sale.syncStatus} />,
+            <button
+              className="text-action"
+              key="view"
+              onClick={() => setViewSaleId(sale.id)}
+              type="button"
+            >
+              View
+            </button>,
             <button className="text-action" key="return" onClick={() => onReturn(sale.reference)}>
               Process return
             </button>,
@@ -1675,6 +1746,67 @@ function SalesReturnsView({
           </div>
         </section>
       </div>
+
+      {viewSale && (
+        <FormModal
+          onClose={() => setViewSaleId('')}
+          subtitle={`${viewSale.channel} · ${formatDate(viewSale.date)}`}
+          title={`Sale ${viewSale.reference}`}
+        >
+          <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+            <div>
+              <dt className="text-slate-500">Status</dt>
+              <dd className="font-medium">{viewSale.status}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Items</dt>
+              <dd className="font-medium">{viewSale.itemCount}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Total</dt>
+              <dd className="font-medium">{money(viewSale.total)}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Sync</dt>
+              <dd className="font-medium">{viewSale.syncStatus}</dd>
+            </div>
+          </dl>
+          <div className="table-wrap mt-4">
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Qty</th>
+                  <th>Returned</th>
+                  <th>Remaining</th>
+                </tr>
+              </thead>
+              <tbody>
+                {viewSale.items.map((item) => (
+                  <tr key={item.id}>
+                    <td><SkuLink sku={item.sku} /></td>
+                    <td>{item.quantity}</td>
+                    <td>{item.returnedQuantity}</td>
+                    <td>{item.quantity - item.returnedQuantity}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex justify-end gap-2 pt-4">
+            <button className="secondary-button" onClick={() => setViewSaleId('')} type="button">
+              Close
+            </button>
+            <button
+              className="primary-button"
+              onClick={() => onReturn(viewSale.reference)}
+              type="button"
+            >
+              Process return
+            </button>
+          </div>
+        </FormModal>
+      )}
     </div>
   )
 }
@@ -1696,6 +1828,7 @@ function SuppliersView({
 }) {
   const router = useRouter()
   const [selectedID, setSelectedID] = useState(data.suppliers[0]?.id ?? '')
+  const [profileOpen, setProfileOpen] = useState(false)
   const [pendingSupplierId, setPendingSupplierId] = useState('')
   const [error, setError] = useState('')
   const selected = data.suppliers.find((item) => item.id === selectedID) ?? data.suppliers[0]
@@ -1729,7 +1862,7 @@ function SuppliersView({
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
+      <div className="grid gap-6">
         <section className="surface">
           <SectionHeading
             subtitle="Supplier records stored in the purchasing database"
@@ -1764,7 +1897,10 @@ function SuppliersView({
                 aria-current={supplier.id === selected?.id ? 'true' : undefined}
                 className={`text-left ${supplier.id === selected?.id ? 'text-teal-700' : ''}`}
                 key="supplier"
-                onClick={() => setSelectedID(supplier.id)}
+                onClick={() => {
+                  setSelectedID(supplier.id)
+                  setProfileOpen(true)
+                }}
                 type="button"
               >
                 <strong>{supplier.name}</strong>
@@ -1779,18 +1915,21 @@ function SuppliersView({
               <Status key="status" value={supplier.status} />,
               ...(canManage
                 ? [
-                    <div className="flex flex-wrap gap-2" key="actions">
+                    <div className="flex flex-wrap items-center gap-2" key="actions">
                       <button
-                        className="text-action text-xs font-medium"
+                        aria-label={`Edit ${supplier.name}`}
+                        className="icon-button"
                         disabled={pendingSupplierId === supplier.id}
                         onClick={() => onEdit(supplier)}
+                        title="Edit"
                         type="button"
                       >
-                        Edit
+                        <Pencil size={15} />
                       </button>
                       <button
                         aria-busy={pendingSupplierId === supplier.id}
-                        className="text-action text-xs font-medium"
+                        aria-label={`${supplier.status === 'Active' ? 'Deactivate' : 'Activate'} ${supplier.name}`}
+                        className="icon-button"
                         disabled={pendingSupplierId === supplier.id}
                         onClick={() =>
                           void runAction(supplier, {
@@ -1799,21 +1938,20 @@ function SuppliersView({
                             status: supplier.status === 'Active' ? 'Inactive' : 'Active',
                           })
                         }
+                        title={supplier.status === 'Active' ? 'Deactivate' : 'Activate'}
                         type="button"
                       >
-                        {pendingSupplierId === supplier.id && (
-                          <LoaderCircle aria-hidden="true" className="animate-spin" size={12} />
+                        {pendingSupplierId === supplier.id ? (
+                          <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                        ) : (
+                          <Power size={15} />
                         )}
-                        {pendingSupplierId === supplier.id
-                          ? 'Saving…'
-                          : supplier.status === 'Active'
-                            ? 'Deactivate'
-                            : 'Activate'}
                       </button>
                       {canDelete && (
                         <button
                           aria-busy={pendingSupplierId === supplier.id}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline"
+                          aria-label={`Delete ${supplier.name}`}
+                          className="icon-button text-red-600"
                           disabled={pendingSupplierId === supplier.id}
                           onClick={() => {
                             if (
@@ -1827,12 +1965,14 @@ function SuppliersView({
                               })
                             }
                           }}
+                          title="Delete"
                           type="button"
                         >
-                          {pendingSupplierId === supplier.id && (
-                            <LoaderCircle aria-hidden="true" className="animate-spin" size={12} />
+                          {pendingSupplierId === supplier.id ? (
+                            <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                          ) : (
+                            <Trash2 size={15} />
                           )}
-                          {pendingSupplierId === supplier.id ? 'Deleting…' : 'Delete'}
                         </button>
                       )}
                     </div>,
@@ -1844,32 +1984,30 @@ function SuppliersView({
             }
           />
         </section>
-        <aside className="surface self-start p-5">
-          <p className="text-xs font-medium text-teal-700">Supplier profile</p>
-          {selected ? (
-            <>
-              <h2 className="mt-2 text-lg font-semibold tracking-[-0.02em]">{selected.name}</h2>
-              <dl className="mt-5 space-y-4 text-sm">
-                <Detail label="Lead time" value={`${selected.leadTime} days`} />
-                <Detail label="Contact" value={selected.contact ?? '—'} />
-                <Detail label="Contact details" value={selected.phone} />
-                <Detail label="Status" value={selected.status} />
-              </dl>
-            </>
-          ) : (
-            <p className="mt-3 text-sm text-slate-500">Supplier details will appear here.</p>
-          )}
-        </aside>
       </div>
-      {selected && (
-        <SupplierCatalogPanel
-          canManage={canManage}
-          catalog={data.supplierProducts}
-          key={selected.id}
-          onCreateProduct={() => onCreateProduct(selected.id)}
-          onNotice={onNotice}
-          supplier={selected}
-        />
+      {profileOpen && selected && (
+        <FormModal
+          onClose={() => setProfileOpen(false)}
+          subtitle="Supplier profile"
+          title={selected.name}
+        >
+          <dl className="space-y-4 text-sm">
+            <Detail label="Lead time" value={`${selected.leadTime} days`} />
+            <Detail label="Contact" value={selected.contact ?? '—'} />
+            <Detail label="Contact details" value={selected.phone} />
+            <Detail label="Status" value={selected.status} />
+          </dl>
+          <div className="mt-6">
+            <SupplierCatalogPanel
+              canManage={canManage}
+              catalog={data.supplierProducts}
+              key={selected.id}
+              onCreateProduct={() => onCreateProduct(selected.id)}
+              onNotice={onNotice}
+              supplier={selected}
+            />
+          </div>
+        </FormModal>
       )}
     </div>
   )
@@ -2157,8 +2295,136 @@ function PlanningView({
   data: OperationsData
   onDraftPO: (sku: string) => void
 }) {
+  const router = useRouter()
+  const [planOpen, setPlanOpen] = useState(false)
+  const [planName, setPlanName] = useState('')
+  const [planStart, setPlanStart] = useState('')
+  const [planEnd, setPlanEnd] = useState('')
+  const [planNotes, setPlanNotes] = useState('')
+  const [planLines, setPlanLines] = useState<
+    { variantId: string; plannedQuantity: number }[]
+  >([])
+  const [planVariantId, setPlanVariantId] = useState(data.variants[0]?.id ?? '')
+  const [planQty, setPlanQty] = useState(1)
+  const [planError, setPlanError] = useState('')
+  const [planPending, setPlanPending] = useState(false)
+
+  async function savePlan() {
+    if (planPending) return
+    setPlanPending(true)
+    setPlanError('')
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create-plan',
+          planName,
+          periodStart: planStart || undefined,
+          periodEnd: planEnd || undefined,
+          notes: planNotes,
+          items: planLines,
+        }),
+      })
+      const body = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(body.error ?? 'Unable to create this plan.')
+      setPlanOpen(false)
+      setPlanName('')
+      setPlanStart('')
+      setPlanEnd('')
+      setPlanNotes('')
+      setPlanLines([])
+      router.refresh()
+    } catch (planSaveError) {
+      setPlanError(planSaveError instanceof Error ? planSaveError.message : 'Unable to create this plan.')
+    } finally {
+      setPlanPending(false)
+    }
+  }
+
+  async function deletePlan(id: string) {
+    if (planPending) return
+    setPlanPending(true)
+    setPlanError('')
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete-plan', planId: id }),
+      })
+      if (!response.ok) {
+        const body = (await response.json()) as { error?: string }
+        throw new Error(body.error ?? 'Unable to delete this plan.')
+      }
+      router.refresh()
+    } catch (planDeleteError) {
+      setPlanError(planDeleteError instanceof Error ? planDeleteError.message : 'Unable to delete this plan.')
+    } finally {
+      setPlanPending(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
+      <section className="surface p-5">
+        <div className="section-heading">
+          <div>
+            <h2>Replenishment plans</h2>
+            <p>Group reorder decisions into a plan you can act on later.</p>
+          </div>
+          <button className="primary-button" onClick={() => setPlanOpen(true)} type="button">
+            <Plus size={15} /> Create plan
+          </button>
+        </div>
+        {planError && <p className="form-error">{planError}</p>}
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Plan</th>
+                <th>Period</th>
+                <th>Items</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.plans.map((plan) => (
+                <tr key={plan.id}>
+                  <td>
+                    <strong>{plan.name}</strong>
+                    <small>{plan.notes ?? ''}</small>
+                  </td>
+                  <td>
+                    {plan.periodStart ?? '—'} → {plan.periodEnd ?? '—'}
+                  </td>
+                  <td>
+                    {plan.items.length} · {plan.items.reduce((sum, item) => sum + item.plannedQuantity, 0)} units
+                  </td>
+                  <td>
+                    <span className="status status-neutral">{plan.status}</span>
+                  </td>
+                  <td>
+                    <button
+                      className="text-action"
+                      disabled={planPending}
+                      onClick={() => void deletePlan(plan.id)}
+                      type="button"
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!data.plans.length && (
+                <tr>
+                  <td colSpan={5}>No plans yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
       <section className="surface">
         <Toolbar>
           <Segmented options={['All variants']} value="All variants" onChange={() => {}} />
@@ -2183,7 +2449,7 @@ function PlanningView({
             return [
               <div key="style">
                 <strong>{item.product}</strong>
-                <small>{item.sku}</small>
+                <small><SkuLink sku={item.sku} /></small>
               </div>,
               item.stock,
               item.inbound,
@@ -2196,7 +2462,7 @@ function PlanningView({
                 className="text-action"
                 key="draft"
                 onClick={() => onDraftPO(item.sku)}
-                disabled={suggested === 0}
+                type="button"
               >
                 Review
               </button>,
@@ -2226,8 +2492,171 @@ function PlanningView({
           </div>
         </div>
       </section>
+
+      {planOpen && (
+        <FormModal
+          onClose={() => setPlanOpen(false)}
+          subtitle="Group reorder decisions into one plan"
+          title="Create plan"
+        >
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void savePlan()
+            }}
+          >
+            {planError && <p className="form-error">{planError}</p>}
+            <label>
+              <span className="form-label">Plan name</span>
+              <input
+                className="field"
+                onChange={(event) => setPlanName(event.target.value)}
+                required
+                value={planName}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                <span className="form-label">Period start</span>
+                <input
+                  className="field"
+                  onChange={(event) => setPlanStart(event.target.value)}
+                  type="date"
+                  value={planStart}
+                />
+              </label>
+              <label>
+                <span className="form-label">Period end</span>
+                <input
+                  className="field"
+                  onChange={(event) => setPlanEnd(event.target.value)}
+                  type="date"
+                  value={planEnd}
+                />
+              </label>
+            </div>
+            <label>
+              <span className="form-label">Notes</span>
+              <input
+                className="field"
+                onChange={(event) => setPlanNotes(event.target.value)}
+                value={planNotes}
+              />
+            </label>
+            <div>
+              <span className="form-label">Items</span>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  className="field max-w-xs"
+                  onChange={(event) => setPlanVariantId(event.target.value)}
+                  value={planVariantId}
+                >
+                  {data.variants.map((variant) => (
+                    <option key={variant.id} value={variant.id}>
+                      {variant.sku} — {variant.product}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="field max-w-24"
+                  min={1}
+                  onChange={(event) => setPlanQty(Number(event.target.value))}
+                  type="number"
+                  value={planQty}
+                />
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    if (!planVariantId || planQty < 1) return
+                    setPlanLines((lines) => [
+                      ...lines.filter((line) => line.variantId !== planVariantId),
+                      { variantId: planVariantId, plannedQuantity: planQty },
+                    ])
+                  }}
+                  type="button"
+                >
+                  Add item
+                </button>
+              </div>
+              {planLines.length > 0 && (
+                <ul className="mt-2 space-y-1 text-sm text-slate-600">
+                  {planLines.map((line) => {
+                    const variant = data.variants.find((item) => item.id === line.variantId)
+                    return (
+                      <li key={line.variantId}>
+                        {variant?.sku ?? line.variantId} × {line.plannedQuantity}
+                        <button
+                          className="text-action ml-2"
+                          onClick={() =>
+                            setPlanLines((lines) =>
+                              lines.filter((item) => item.variantId !== line.variantId),
+                            )
+                          }
+                          type="button"
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button className="secondary-button" onClick={() => setPlanOpen(false)} type="button">
+                Cancel
+              </button>
+              <button className="primary-button" disabled={planPending} type="submit">
+                Create plan
+              </button>
+            </div>
+          </form>
+        </FormModal>
+      )}
     </div>
   )
+}
+
+const escapeHtml = (value: string) =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+
+function downloadFile(name: string, mime: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function exportReportTable(format: 'csv' | 'excel' | 'word') {
+  const table = document.querySelector<HTMLTableElement>('#report-export-area table')
+  if (!table) return
+  const matrix = Array.from(table.querySelectorAll('tr')).map((row) =>
+    Array.from(row.querySelectorAll('th,td')).map((cell) =>
+      (cell as HTMLElement).innerText.replace(/\s+/g, ' ').trim(),
+    ),
+  )
+  if (format === 'csv') {
+    const csv = matrix
+      .map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(','))
+      .join('\n')
+    downloadFile('threadline-report.csv', 'text/csv;charset=utf-8', csv)
+    return
+  }
+  const tableHtml = `<table border="1">${matrix
+    .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`)
+    .join('')}</table>`
+  if (format === 'excel') {
+    downloadFile('threadline-report.xls', 'application/vnd.ms-excel', tableHtml)
+  } else {
+    downloadFile(
+      'threadline-report.doc',
+      'application/msword',
+      `<html><body>${tableHtml}</body></html>`,
+    )
+  }
 }
 
 function ReportsView({ data }: { data: OperationsData }) {
@@ -2291,6 +2720,13 @@ function ReportsView({ data }: { data: OperationsData }) {
       count: data.transactions.filter((item) => item.type === 'return').length,
     },
     {
+      id: 'returns-by-condition',
+      title: 'Returns by condition',
+      detail: 'Customer returns grouped by reported condition',
+      group: 'Sales',
+      count: data.customerReturns.length,
+    },
+    {
       id: 'goods-receipts',
       title: 'Goods receipts',
       detail: 'Receipts recorded against purchase orders',
@@ -2304,12 +2740,25 @@ function ReportsView({ data }: { data: OperationsData }) {
     if (!report) return null
     return (
       <div className="space-y-6">
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           <button className="secondary-button" onClick={() => setActive(null)} type="button">
             ‹ All reports
           </button>
+          <button className="secondary-button" onClick={() => exportReportTable('csv')} type="button">
+            Export CSV
+          </button>
+          <button
+            className="secondary-button"
+            onClick={() => exportReportTable('excel')}
+            type="button"
+          >
+            Export Excel
+          </button>
+          <button className="secondary-button" onClick={() => exportReportTable('word')} type="button">
+            Export Word
+          </button>
         </div>
-        <section className="surface">
+        <section className="surface" id="report-export-area">
           <SectionHeading
             action={<Status value={report.group} />}
             subtitle={report.detail}
@@ -2320,7 +2769,7 @@ function ReportsView({ data }: { data: OperationsData }) {
               columns={['Variant', 'Product', 'On hand', 'Available', 'Inbound', 'Reorder at']}
               rows={data.variants.map((variant) => [
                 <div key="sku">
-                  <strong>{variant.sku}</strong>
+                  <strong><SkuLink sku={variant.sku} /></strong>
                   <small>
                     {variant.color} / {variant.size}
                   </small>
@@ -2336,17 +2785,14 @@ function ReportsView({ data }: { data: OperationsData }) {
           )}
           {report.id === 'broken-size-runs' && (
             <Table
-              columns={['Style', 'Variant', 'Available', 'Reorder at', 'Short by']}
+              columns={['Style', 'Recorded sales', 'Available', 'Reorder at', 'Short by']}
               rows={lowVariants
                 .sort((a, b) => a.available - b.available)
                 .map((variant) => [
                   variant.product,
-                  <div key="sku">
-                    <strong>{variant.sku}</strong>
-                    <small>
-                      {variant.color} / {variant.size}
-                    </small>
-                  </div>,
+                  <strong className="tabular" key="recorded">
+                    {variant.recentSales}
+                  </strong>,
                   variant.available,
                   variant.reorderPoint,
                   <strong className="text-red-700" key="short">
@@ -2367,7 +2813,7 @@ function ReportsView({ data }: { data: OperationsData }) {
               columns={['Date', 'Variant', 'Event', 'Change', 'Balance', 'Reference']}
               rows={data.transactions.map((item) => [
                 formatDate(item.date),
-                <strong key="sku">{item.sku}</strong>,
+                <strong key="sku"><SkuLink sku={item.sku} /></strong>,
                 <Status key="type" value={item.type} />,
                 <strong
                   className={item.quantity > 0 ? 'text-emerald-700' : 'text-red-700'}
@@ -2439,7 +2885,7 @@ function ReportsView({ data }: { data: OperationsData }) {
                 .filter((item) => item.type === 'return')
                 .map((item) => [
                   formatDate(item.date),
-                  <strong key="sku">{item.sku}</strong>,
+                  <strong key="sku"><SkuLink sku={item.sku} /></strong>,
                   item.quantity,
                   item.reason || 'Product return',
                   item.reference,
@@ -2449,6 +2895,35 @@ function ReportsView({ data }: { data: OperationsData }) {
               }
             />
           )}
+          {report.id === 'returns-by-condition' &&
+            (() => {
+              const groups = new Map<string, { count: number; requested: number; approved: number }>()
+              for (const entry of data.customerReturns) {
+                const key = entry.condition || 'other'
+                const group = groups.get(key) ?? { count: 0, requested: 0, approved: 0 }
+                group.count += 1
+                group.requested += entry.items.reduce((sum, line) => sum + line.quantityRequested, 0)
+                group.approved += entry.items.reduce((sum, line) => sum + line.quantityApproved, 0)
+                groups.set(key, group)
+              }
+              return (
+                <Table
+                  columns={['Condition', 'Returns', 'Units requested', 'Units approved']}
+                  rows={[...groups.entries()].map(([condition, value]) => [
+                    <strong key="condition">{human(condition)}</strong>,
+                    value.count,
+                    value.requested,
+                    value.approved,
+                  ])}
+                  empty={
+                    <Empty
+                      title="No customer returns"
+                      body="Returns will appear here once recorded."
+                    />
+                  }
+                />
+              )
+            })()}
           {report.id === 'goods-receipts' && (
             <Table
               columns={['Receipt', 'Purchase order', 'Units received', 'Received at']}
@@ -2472,27 +2947,36 @@ function ReportsView({ data }: { data: OperationsData }) {
   }
 
   return (
-    <div className="grid gap-3 md:grid-cols-2">
-      {reports.map((report) => (
-        <button
-          className="report-row report-row-clickable"
-          key={report.id}
-          onClick={() => setActive(report.id)}
-          type="button"
-        >
-          <span className="report-icon">
-            <FileBarChart size={18} />
-          </span>
-          <span className="min-w-0 flex-1 text-left">
-            <strong>{report.title}</strong>
-            <small>{report.detail}</small>
-          </span>
-          <span className="text-right">
-            <Status value={report.group} />
-            <small className="mt-2 block">{report.count}</small>
-          </span>
-        </button>
-      ))}
+    <div className="space-y-6">
+      <section className="surface">
+        <SectionHeading
+          subtitle="Revenue and units over time from recorded sales"
+          title="Sales performance"
+        />
+        <SalesPerformanceCharts data={data.salesAnalytics} />
+      </section>
+      <div className="grid gap-3 md:grid-cols-2">
+        {reports.map((report) => (
+          <button
+            className="report-row report-row-clickable"
+            key={report.id}
+            onClick={() => setActive(report.id)}
+            type="button"
+          >
+            <span className="report-icon">
+              <FileBarChart size={18} />
+            </span>
+            <span className="min-w-0 flex-1 text-left">
+              <strong>{report.title}</strong>
+              <small>{report.detail}</small>
+            </span>
+            <span className="text-right">
+              <Status value={report.group} />
+              <small className="mt-2 block">{report.count}</small>
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
@@ -2840,15 +3324,17 @@ function DataList({
   subtitle,
   rows,
   empty,
+  action,
 }: {
   title: string
   subtitle: string
   rows: Array<{ title: string; detail: string; end?: string; node?: React.ReactNode }>
   empty: string
+  action?: React.ReactNode
 }) {
   return (
     <section className="surface">
-      <SectionHeading subtitle={subtitle} title={title} />
+      <SectionHeading action={action} subtitle={subtitle} title={title} />
       {rows.length ? (
         <div className="divide-y divide-slate-100 px-5">
           {rows.map((row) => (
@@ -2900,12 +3386,14 @@ function Drawer({
   children,
   onClose,
   compact,
+  centered,
 }: {
   title: string
   subtitle: string
   children: React.ReactNode
   onClose: () => void
   compact?: boolean
+  centered?: boolean
 }) {
   const dialogRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -2942,12 +3430,23 @@ function Drawer({
     }
   }, [onClose])
   return (
-    <div className="drawer-layer" role="presentation">
-      <button aria-label="Close panel" className="drawer-scrim" onClick={onClose} />
+    <div
+      className={centered ? 'fixed inset-0 z-50 grid place-items-center p-4' : 'drawer-layer'}
+      role="presentation"
+    >
+      <button
+        aria-label="Close panel"
+        className={centered ? 'absolute inset-0 bg-slate-950/40' : 'drawer-scrim'}
+        onClick={onClose}
+      />
       <section
         aria-label={title}
         aria-modal="true"
-        className={`drawer ${compact ? 'drawer-compact' : ''}`}
+        className={
+          centered
+            ? 'relative flex max-h-[90vh] w-full max-w-[720px] flex-col overflow-hidden rounded-2xl bg-white shadow-xl'
+            : `drawer ${compact ? 'drawer-compact' : ''}`
+        }
         ref={dialogRef}
         role="dialog"
       >
@@ -3013,7 +3512,7 @@ function StockTimelineChart({ timeline }: { timeline: Array<{ date: string; onHa
       <svg
         aria-describedby="stock-trend-description"
         aria-labelledby="stock-trend-title"
-        preserveAspectRatio="none"
+        preserveAspectRatio="xMidYMid meet"
         role="img"
         viewBox={`0 0 ${width} ${height}`}
       >

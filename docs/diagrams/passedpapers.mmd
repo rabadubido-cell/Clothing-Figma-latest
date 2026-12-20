@@ -1,0 +1,355 @@
+Inventory and Procurement Management System for an Online Clothing Business
+
+
+COURSE ENDTERM PROJECT
+Presented to
+Sir Norberto L. Mondero
+
+In Partial Fulfillment of the Course Requirements in
+ISTR22 313 - SUPPLY CHAIN MANAGEMENT
+System Project Proposal
+
+
+
+Proponent
+Ferrer, Mark John V. 
+Manjares, Alexandra Eunice
+Morales, Jhonel
+Rosal, Khare Vaniz
+Ascado, Franzie
+
+
+
+
+
+
+October 2026
+
+Background of the Proposed System
+
+Online clothing businesses sell items such as shirts, pants, jackets and dresses through e-commerce platforms and social media. Every design is stocked in several sizes and colors, so the stock to be tracked grows quickly: 40 designs in 3 colors and 5 sizes already means 600 stock-keeping units (SKUs). Fashion demand is also hard to predict because of short product life cycles, changing trends and seasonality (Nenni et al., 2013; Tadayonrad & Ndiaye, 2023). Apparel retailers that cannot anticipate demand end up with shortages of some items and excess stock of others (Godelva, 2019).
+When sales and stock records are kept manually, popular items run out, slow items accumulate, and staff cannot tell what to reorder or when. Forecasting and inventory control are closely linked, since replenishment decisions are only as good as the sales information behind them (Goltsos et al., 2022), and basic analysis of historical sales data can already support those decisions (Lalou et al., 2020).
+The proposed Inventory and Procurement Management System gives the business one centralized platform for recording sales, monitoring stock, managing suppliers, and preparing, approving and receiving purchase orders. It covers the segment of the supply chain from supplier to point of sale (Figure 1).
+
+Statement of the Supply Chain Problem
+A. General Problem
+Difficulty in maintaining appropriate inventory levels and planning product replenishment for an online clothing business.
+B. Specific Problems
+Difficult to predict product demand. Sales are not consolidated by design, color and size, so staff cannot tell which SKUs sell quickly or slowly. 
+Product shortages: Popular clothing items may become unavailable because inventory levels are not monitored consistently.
+Excess inventory: Slow-selling clothing items may accumulate because purchasing decisions are not based on recorded sales.
+Inefficient procurement: Staff may have difficulty identifying which products need to be reordered and when to purchase them.
+
+Proposed System Solution
+The proposed system records products and their size and color variants, sales transactions, inventory movements and supplier details in one database. Stock quantities change only through recorded transactions: sales, cancellations, returns, received deliveries and adjustments.
+The system compares each SKU's quantity against its reorder point and raises low-stock alerts. It shows sales history and classifies fast-moving and slow-moving products using simple calculations on recent sales (Section 8). For each low-stock SKU it suggests an order quantity and a supplier.
+Procurement Staff prepare purchase orders from these suggestions. The Manager approves or rejects each order, so planning is assisted by the system while purchasing decisions stay with management. Inventory Staff record received deliveries, which automatically increase stock. A dashboard and reports summarize stock status, sales trends, low-stock items and pending purchases.
+
+
+Objectives of the Proposed System
+General Objective
+To develop an inventory and procurement management system that improves stock monitoring and product replenishment for an online clothing business.
+Specific Objectives
+To maintain organized records of clothing products, sizes, colors, and stock quantities.
+To monitor inventory and identify products that reach their reorder points.
+To record sales and analyze product movement.
+To manage supplier information and purchase orders.
+To generate inventory and procurement reports that support management decisions.
+Target Users and Stakeholders
+Role
+Responsibilities
+Main modules
+Administrator
+Manages user accounts, roles and system access
+User and Access Management
+Inventory Staff
+Maintains products and variants; records stock adjustments, returns and received deliveries
+Product, Inventory, Procurement (receiving)
+Sales Staff
+Records and cancels sales from online orders
+Sales
+Procurement Staff
+Manages suppliers; prepares and tracks purchase orders
+Supplier, Procurement
+Manager / Owner 
+Approves purchase orders; sets reorder points and thresholds; reviews dashboard and reports 
+Procurement (approval), Reports and Dashboard 
+Supplier (external) 
+Receives purchase orders and sends confirmations and deliveries; does not log in 
+None 
+
+
+Proposed System Modules
+User and Access Management: accounts, roles and permissions.
+Product Management: categories, products and variants (size, color, price, cost).
+Inventory Management: stock per variant, reorder points, stock transactions, adjustments and returns.
+Sales Management: records and cancels sales and deducts stock.
+Supplier Management: supplier details, lead times, and which variants each supplier provides with unit cost.
+Procurement Management: purchase order drafting, manager approval, sending, tracking and receiving.
+Reports and Dashboard: demand analysis, alerts, stock status, sales trends and purchasing reports.
+System Functions Matrix
+
+Supply Chain Problem
+Information Needed
+Proposed System Function
+Expected Benefit
+Difficult to predict product demand
+Historical sales and quantities sold
+Sales history and basic demand analysis
+Better purchasing decisions
+Popular items run out of stock
+Current stock, sales, and reorder points
+Inventory monitoring and low-stock alerts
+Fewer stock shortages
+Too many slow-selling products
+Stock levels and sales history
+Fast-moving and slow-moving product reports
+Reduced unnecessary purchasing
+Procurement is inefficient
+Supplier details, stock requirements, and lead times
+Purchase order and procurement management
+More organized replenishment
+
+
+Data Requirements
+Data Category
+Examples of Data
+Source
+Products
+Product, category, variant SKU, size, color, price, cost
+Inventory Staff
+Inventory
+Quantity on hand, reorder point, safety stock, transactions with reason
+Inventory Staff; updated by system from sales and receipts
+Sales
+Sale ID, order reference, channel, variant, quantity, price, date, status
+Sales Staff, from online orders
+Suppliers
+Supplier ID, name, contact details, lead time, variants supplied and unit cost
+Procurement Staff
+Procurement
+PO number, supplier, items, quantities ordered and received, status, approver, dates
+Procurement Staff, Manager, Inventory Staff
+Users
+User ID, username, password hash, role
+Administrator
+
+
+Proposed System Processes
+Input
+Product and variant information, reorder points and safety stock
+Sales, cancellations and returns
+Stock adjustments and received quantities
+Supplier information and purchase order requests
+Manager approval decisions and analysis thresholds
+Process
+Validate and save product, sales and procurement records.
+Update stock for each sale, cancellation, return, receipt and adjustment, and log a transaction.
+Calculate average daily sales and classify fast-moving and slow-moving SKUs.
+Compare quantity on hand with reorder points and compute suggested order quantities.
+Route purchase orders through approval, ordering and receiving.
+Output
+Current inventory status and low-stock alerts
+Fast-moving and slow-moving product reports
+Purchase order records with status
+Sales and inventory summaries on the dashboard
+High-Level Process Flow
+The high-level process flow, including its decision points, is shown in Figure 4. 
+
+Proposed System Features
+
+Feature
+Description
+Related Problem
+Product and variant records
+Stores products with size and color variants, SKU, price and cost
+P1, P2
+Disorganized product information
+Inventory monitoring
+Shows quantity on hand per SKU with a full transaction history
+P2
+Inventory uncertainty
+Low-stock alerts
+Flags SKUs at or below the reorder point with a suggested quantity and supplier
+P2, P4
+Product shortages
+Sales history and movement classes
+Records sales and classifies SKUs as fast-moving, normal or slow-moving
+P1, P3
+Unpredictable demand
+Supplier management
+Keeps supplier details, lead times and unit costs per variant
+P4
+Procurement difficulties
+Purchase order management
+Draft, manager approval, ordering, tracking and receiving
+P4
+Inefficient replenishment
+Dashboard and reports
+Summarizes stock, sales, alerts and purchasing
+P1 to P4
+Slow decision-making
+
+
+Proposed System Architecture
+The system is a web application in which a React front end calls a REST API that reads and writes one database (Figure 11).
+Front end: React with HTML and CSS (TypeScript optional).
+Back end: Node.js with Express, exposing a REST API with token-based login and role-based access.
+Data access and database: Prisma ORM with PostgreSQL hosted on Supabase.
+Hosting: localhost for development and demonstration; Vercel for the front end, Render for the API and Supabase for the database when deployed.
+Reports: tables, summary cards and basic charts.
+
+
+Proposed Database Entities
+The system will include the following main entities:
+Users
+Categories
+Products
+Product Variants
+ Inventory
+ Inventory Transactions
+Sales
+Sale Items
+ Suppliers
+Supplier Products
+Purchase Orders
+Purchase Order Items 
+PO Receipts 
+Preliminary ERD Relationships
+One category contains many products; one product has many variants (size and color SKUs).
+One variant has one inventory record and many inventory transactions.
+One sale has many sale items; one variant can appear in many sale items.
+One supplier can supply many variants through Supplier Products, and one variant can have several suppliers.
+One supplier receives many purchase orders; one purchase order has many items; one variant can appear in many purchase order items.
+One purchase order item can have several receipts, which allows partial deliveries.
+A user records sales, inventory transactions and receipts, and creates purchase orders; a Manager approves them.
+
+
+Proposed Dashboard and Reports
+The dashboard (Figure 12) displays total registered products, total units in stock, SKUs with low stock, fast-moving products, slow-moving products, recent sales, pending purchase orders and recently received products. Low-stock alerts appear in the application and on the dashboard.
+Reports: current stock status, low-stock and suggested orders, sales by period and by SKU, fast-moving and slow-moving products, purchase orders by status and supplier, and received deliveries. They help the Manager identify shortages, review product performance and decide what to replenish.
+The reports will help the manager identify stock shortages, review product performance, and decide which products require replenishment.
+
+Scope and Limitations
+Scope. Product and variant records, inventory monitoring, sales recording and cancellation, returns and stock adjustments, supplier management, purchase order approval and receiving, low-stock alerts, and basic reports, for a single online clothing business with one inventory location. Within the supply chain, the system covers the segment from supplier to point of sale (Figure 1).
+Limitations. The system does not include automatic supplier payments, real-time integration with external marketplaces, courier tracking, multiple warehouses, customer accounts or order fulfillment, or advanced artificial intelligence forecasting. Sales are entered manually unless an integration is developed later. Demand analysis relies on historical sales and simple calculations, and report accuracy depends on the completeness of the data entered.
+Expected Benefits
+Improved inventory visibility: Staff can check product quantities through one system.
+Fewer stock shortages: Low-stock alerts help staff identify products that require replenishment.
+Reduced overstocking: Sales history helps staff avoid repeatedly purchasing slow-selling products.
+Better procurement planning: Purchase orders and supplier records help organize purchasing activities.
+Faster reporting: Inventory and sales information can be retrieved without manually combining separate records.
+Better decision-making: Managers can use reports to plan stock replenishment.
+Proposed Development Plan
+Phase
+Major activities
+Expected output
+Weeks
+1. Planning
+Identify problems, objectives and scope
+Project proposal
+1 to 2
+2. Analysis
+Identify user needs, business rules and data requirements
+Requirements document
+3 to 4
+3. Design
+Prepare diagrams, database and interface layouts
+System design
+5 to 6
+4. Development
+Build modules and connect the database
+Working system
+7 to 11
+5. Testing
+Unit, integration and user acceptance testing; correct errors
+Tested system
+12 to 13
+6. Implementation
+Deploy for demonstration and use
+Deployed prototype
+14
+7. Evaluation
+Gather user feedback with a usability questionnaire such as SUS and assess functionality
+Evaluation report
+15
+
+
+Proposed Project Team
+Member
+Member Role
+Major Responsibility
+Manjares, Alexandra Eunice.
+Project Leader
+Coordinates tasks and monitors progress
+Ascado, Franzie R.
+System Analyst
+Documents requirements and processes
+Rosal, Khare Vaniz
+UI/UX Designer
+Designs screens and layouts
+Ferrer, Mark John V.
+Programmer
+Develops the system functions
+Morales, Jhonel C.
+Database Designer
+Creates tables and relationships
+Ferrer, Mark John V.
+Tester/Documentation Lead
+Tests features and prepares documentation
+
+
+System Diagrams
+The proposal will include the following preliminary diagrams:
+System Context Diagram: Shows the system and its interactions with the administrator, inventory staff, procurement staff, and manager.
+Use Case Diagram: Shows user activities such as managing products, recording sales, monitoring stock, managing suppliers, and generating reports.
+High-Level Process Flowchart: Illustrates how sales affect inventory and how low-stock alerts lead to purchase orders.
+Preliminary ERD: Shows the database entities and their relationships.
+System Architecture Diagram: Shows the relationship between users, the web interface, application logic, and database.
+Sample Dashboard/Wireframe: Illustrates the proposed dashboard, inventory table, alerts, and reports.
+
+
+
+Figure 1: System Context Diagram
+
+
+Figure 2: Use Case Diagram
+
+Figure 3: High level Process Flowchart
+
+Figure 4: Preliminary ERD
+
+Figure 5: System Architecture
+
+Figure 6: Dashboard Wireframe
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+References
+Godelva, G. N. (2019). Apparel retail demand forecasting to manage inventory in CV. Perdana Mandiri [Undergraduate thesis, Universitas Atma Jaya Yogyakarta]. Repository Universitas Atma Jaya Yogyakarta. https://repository.uajy.ac.id/id/eprint/24821/
+Goltsos, T. E., Syntetos, A. A., Glock, C. H., & Ioannou, G. (2022). Inventory–forecasting: Mind the gap. European Journal of Operational Research, 299(2), 397–419. https://doi.org/10.1016/j.ejor.2021.07.040
+Lalou, P., Ponis, S. T., & Efthymiou, O. K. (2020). Demand forecasting of retail sales using data analytics and statistical programming. Management & Marketing, 15(2), 186–202. https://doi.org/10.2478/mmcks-2020-0012
+Nenni, M. E., Giustiniano, L., & Pirolo, L. (2013). Demand forecasting in the fashion industry: A review. International Journal of Engineering Business Management, 5, 37. https://doi.org/10.5772/56840
+Tadayonrad, Y., & Ndiaye, A. B. (2023). A new key performance indicator model for demand forecasting in inventory management considering supply chain reliability and seasonality. Supply Chain Analytics, 3, 100026. https://doi.org/10.1016/j.sca.2023.100026
+Relevance of the sources:
+Godelva (2019) examines apparel retail demand forecasting for inventory management, including overstock and understock concerns.
+Goltsos et al. (2022) review the connection between demand forecasting and inventory control.
+Lalou et al. (2020) discuss retail sales forecasting using data analytics and statistical programming, including online and physical retail orders.
+Nenni et al. (2013) review demand forecasting challenges in the fashion industry.
+Tadayonrad and Ndiaye (2023) discuss demand forecasting and inventory planning while considering seasonality and supply-chain reliability.
+Conclusion
+The poposed Inventory and Procurement Management System for an Online Clothing Business will address common supply chain challenges involving stock shortages, excess inventory, and inefficient purchasing. By combining product records, sales history, inventory monitoring, supplier information, and purchase order management in one system, the business can improve its inventory control and procurement decisions.
+The project is designed to remain manageable for student developers by focusing on essential supply chain functions rather than complex integrations or advanced forecasting technologies.

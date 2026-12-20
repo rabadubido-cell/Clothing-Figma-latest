@@ -36,6 +36,9 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
     `ORD-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${String(Date.now()).slice(-4)}`,
   )
   const [channel, setChannel] = useState(channels[0])
+  const [warehouseId, setWarehouseId] = useState(
+    data.locations.find((location) => location.isDefault)?.id ?? data.locations[0]?.id ?? '',
+  )
   const [items, setItems] = useState<SaleItem[]>([])
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -50,6 +53,10 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
   )
   const total = validItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
   const variant = (id: string) => data.variants.find((item) => item.id === id)
+  const stockFor = (id: string) =>
+    data.locationInventory.find(
+      (entry) => entry.variantId === id && entry.warehouseId === warehouseId,
+    )?.onHand ?? 0
 
   function updateItem(key: number, patch: Partial<SaleItem>) {
     setItems((current) =>
@@ -84,6 +91,7 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
           variantId: item.variantId,
         })),
         orderReference,
+        warehouseId,
       })
       onComplete(
         `Sale ${result?.orderReference ?? orderReference} recorded · ${validItems.reduce(
@@ -119,7 +127,7 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
         void submit()
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <label>
           <span className="form-label">Order reference</span>
           <input
@@ -141,6 +149,22 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
             ))}
           </select>
         </label>
+        <label>
+          <span className="form-label">Warehouse</span>
+          <select
+            className="field"
+            onChange={(event) => setWarehouseId(event.target.value)}
+            value={warehouseId}
+          >
+            {data.locations
+              .filter((location) => location.active)
+              .map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+          </select>
+        </label>
       </div>
 
       <div>
@@ -154,7 +178,7 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
           <div className="space-y-3">
             {items.map((item) => {
               const selected = variant(item.variantId)
-              const available = selected?.stock ?? 0
+              const available = stockFor(item.variantId)
               return (
                 <div className="rounded-xl border border-slate-200 p-3" key={item.key}>
                   <div className="flex items-center justify-between gap-3">
@@ -172,7 +196,7 @@ export function SaleEntryPanel({ data, onClose, onComplete, role }: Props) {
                     >
                       {data.variants.map((option) => (
                         <option key={option.id} value={option.id}>
-                          {option.sku} · {option.color} / {option.size} (stock {option.stock})
+                          {option.sku} · {option.color} / {option.size} (stock {stockFor(option.id)})
                         </option>
                       ))}
                     </select>

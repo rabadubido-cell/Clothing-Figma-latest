@@ -2,12 +2,12 @@ import { createSupabaseAuthStatelessClient } from '@/lib/supabase'
 
 function siteUrl(request: Request) {
   const configured = process.env.NEXT_PUBLIC_SITE_URL
-  // In dev the build-time fallback is localhost:3000 while the server may run
-  // on another port, so derive the link from the actual request origin.
+  // In development the server may run on another port, so derive the link from
+  // the actual request origin instead of a configured localhost URL.
   if (process.env.NODE_ENV !== 'production' && (!configured || configured.includes('localhost'))) {
     return new URL(request.url).origin
   }
-  return configured || process.env.FIGMA_PUBLIC_URL || ''
+  return configured || ''
 }
 
 export async function POST(request: Request) {

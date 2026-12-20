@@ -38,30 +38,23 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
       remaining: Math.max(0, item.quantity - item.returnedQuantity),
     }
   })
-  const [plan, setPlan] = useState<Record<string, number>>({})
+  const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
 
-  const plannedUnits = Object.values(plan).reduce(
-    (sum, quantity) => sum + (Number.isInteger(quantity) && quantity > 0 ? quantity : 0),
-    0,
-  )
   const openLines = returnable.filter((item) => item.remaining > 0)
+  const plannedUnits = openLines.reduce((sum, item) => sum + item.remaining, 0)
 
   async function submit() {
     if (pending) return
     setPending(true)
     setError('')
     try {
-      const items = []
-      for (const item of returnable) {
-        const quantity = plan[item.id] ?? 0
-        if (!Number.isInteger(quantity) || quantity <= 0) continue
-        if (quantity > item.remaining) {
-          throw new Error(`Only ${item.remaining} unit(s) can still be returned for ${item.sku}.`)
-        }
-        items.push({ quantity, saleItemId: item.id })
-      }
+      const items = openLines.map((item) => ({
+        quantity: item.remaining,
+        saleItemId: item.id,
+        reason: reason || undefined,
+      }))
       if (!items.length) return
       await runOperation({ action: 'return-sale-items', items })
       const restocked = items.reduce((total, item) => total + item.quantity, 0)
@@ -127,20 +120,10 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
                   <strong className="block truncate text-sm text-slate-900">{item.sku}</strong>
                   <span className="mt-0.5 block text-xs text-slate-500">
                     {item.variant ? `${item.variant.color} / ${item.variant.size} · ` : ''}
-                    sold {item.quantity} · already returned {item.returnedQuantity}
+                    sold {item.quantity} · already returned {item.returnedQuantity} · returning{' '}
+                    {item.remaining}
                   </span>
                 </div>
-                <input
-                  aria-label={`Return quantity for ${item.sku}`}
-                  className="field max-w-28 text-right"
-                  max={item.remaining}
-                  min={0}
-                  onChange={(event) =>
-                    setPlan((current) => ({ ...current, [item.id]: Number(event.target.value) }))
-                  }
-                  type="number"
-                  value={plan[item.id] ?? ''}
-                />
               </div>
               {item.remaining === 0 && (
                 <p className="mt-2 text-xs text-slate-400">Fully returned.</p>
@@ -162,6 +145,15 @@ export function ReturnItemsPanel({ data, onClose, onComplete, reference, role }:
         Returned units are written to the inventory ledger as RETURN events and increase the variant
         stock balance immediately.
       </div>
+      <label className="block">
+        <span className="form-label">Reason for return</span>
+        <input
+          className="field"
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="e.g. wrong size, damaged, customer changed mind"
+          value={reason}
+        />
+      </label>
       {error && <p className="form-error">{error}</p>}
       {openLines.length > 0 && (
         <div className="drawer-actions">

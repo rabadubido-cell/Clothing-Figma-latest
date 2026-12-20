@@ -1,0 +1,416 @@
+erDiagram
+  AUTH_USERS {
+    uuid id PK
+    varchar email
+    timestamptz email_confirmed_at
+  }
+  USERS {
+    uuid user_id PK
+    uuid auth_id FK
+    varchar username
+    varchar email
+    varchar role
+    varchar status
+    timestamptz created_at
+  }
+  CATEGORIES {
+    int4 category_id PK
+    varchar category_name
+    text description
+  }
+  PRODUCTS {
+    int4 product_id PK
+    int4 category_id FK
+    varchar product_name
+    text description
+    timestamptz created_at
+    text image_url
+    text audience
+    int4 supplier_id FK
+  }
+  PRODUCT_VARIANTS {
+    int4 variant_id PK
+    int4 product_id FK
+    varchar sku
+    varchar size
+    varchar color
+    numeric price
+    numeric cost
+    bool active
+    int4 product_size_id FK
+    int4 color_id FK
+  }
+  PRODUCT_IMAGES {
+    int4 product_image_id PK
+    int4 product_id FK
+    text public_url
+    text storage_path
+    int4 variant_id FK
+    varchar alt_text
+    int4 sort_order
+    timestamptz created_at
+  }
+  SIZES {
+    int4 size_id PK
+    text size_system
+    varchar size_name
+    int4 sort_order
+  }
+  COLORS {
+    int4 color_id PK
+    varchar color_name
+    varchar hex_code
+  }
+  PRODUCT_SIZES {
+    int4 product_size_id PK
+    int4 product_id FK
+    int4 size_id FK
+  }
+  PRODUCT_SIZE_EQUIVALENTS {
+    int4 product_size_id PK,FK
+    text size_system PK
+    int4 size_id FK
+  }
+  INVENTORY {
+    int4 inventory_id PK
+    int4 variant_id FK
+    int4 quantity_on_hand
+    int4 reorder_point
+    int4 safety_stock
+    timestamptz updated_at
+  }
+  INVENTORY_TRANSACTIONS {
+    int4 transaction_id PK
+    int4 variant_id FK
+    uuid user_id FK
+    varchar transaction_type
+    int4 quantity
+    text remarks
+    timestamptz transaction_date
+  }
+  SALES {
+    int4 sale_id PK
+    varchar order_reference
+    varchar channel
+    uuid user_id FK
+    timestamptz sale_date
+    numeric total_amount
+    varchar status
+  }
+  SALE_ITEMS {
+    int4 sale_item_id PK
+    int4 sale_id FK
+    int4 variant_id FK
+    int4 quantity
+    numeric unit_price
+  }
+  SUPPLIERS {
+    int4 supplier_id PK
+    varchar supplier_name
+    varchar contact_person
+    varchar contact_details
+    int4 lead_time_days
+    varchar status
+  }
+  SUPPLIER_PRODUCTS {
+    int4 supplier_product_id PK
+    int4 supplier_id FK
+    int4 variant_id FK
+    varchar supplier_sku
+    numeric unit_cost
+  }
+  PURCHASE_ORDERS {
+    int4 purchase_order_id PK
+    varchar po_number
+    int4 supplier_id FK
+    uuid created_by FK
+    uuid approved_by FK
+    timestamptz order_date
+    varchar status
+  }
+  PURCHASE_ORDER_ITEMS {
+    int4 po_item_id PK
+    int4 purchase_order_id FK
+    int4 variant_id FK
+    int4 quantity_ordered
+    numeric unit_cost
+  }
+  PO_RECEIPTS {
+    int4 receipt_id PK
+    int4 po_item_id FK
+    uuid received_by FK
+    int4 quantity_received
+    timestamptz received_date
+    varchar status
+  }
+  CUSTOMER_PROFILES {
+    uuid auth_id PK,FK
+    text email
+    varchar full_name
+    varchar phone
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  CUSTOMER_ADDRESSES {
+    int4 address_id PK
+    uuid customer_auth_id FK
+    varchar label
+    varchar recipient_name
+    varchar phone
+    varchar province
+    varchar city
+    varchar barangay
+    text street_address
+    varchar postal_code
+    varchar landmark
+    bool is_default
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  CUSTOMER_WISHLISTS {
+    uuid customer_auth_id PK,FK
+    int4 product_id PK,FK
+    timestamptz created_at
+  }
+  SHIPPING_ZONES {
+    int4 zone_id PK
+    varchar zone_name
+    numeric shipping_fee
+    bool active
+    uuid updated_by FK
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  SHIPPING_ZONE_PROVINCES {
+    text province_key PK
+    varchar province_name
+    int4 zone_id FK
+  }
+  CUSTOMER_ORDERS {
+    int4 order_id PK
+    text order_number
+    text source
+    varchar external_reference
+    uuid customer_auth_id FK
+    varchar customer_name
+    text customer_email
+    varchar customer_phone
+    varchar recipient_name
+    varchar shipping_phone
+    varchar province
+    varchar city
+    varchar barangay
+    text street_address
+    varchar postal_code
+    varchar landmark
+    int4 shipping_zone_id FK
+    numeric shipping_fee
+    numeric subtotal
+    numeric total_amount
+    text payment_method
+    text payment_status
+    varchar payment_reference
+    varchar courier_name
+    varchar tracking_number
+    text status
+    timestamptz status_updated_at
+    timestamptz delivered_at
+    text cancellation_reason
+    numeric refund_amount
+    varchar refund_reference
+    timestamptz refunded_at
+    uuid created_by FK
+    uuid accepted_by FK
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  CUSTOMER_ORDER_ITEMS {
+    int4 order_item_id PK
+    int4 order_id FK
+    int4 variant_id FK
+    varchar product_name
+    varchar sku
+    varchar size
+    varchar color
+    int4 quantity
+    numeric unit_price
+    text size_system
+  }
+  CUSTOMER_ORDER_EVENTS {
+    int4 event_id PK
+    int4 order_id FK
+    text from_status
+    text to_status
+    text actor_type
+    uuid actor_staff_id FK
+    uuid actor_auth_id FK
+    varchar note
+    timestamptz created_at
+  }
+  CUSTOMER_RETURN_REQUESTS {
+    int4 return_id PK
+    text return_number
+    int4 order_id FK
+    text status
+    text reason
+    text decision_note
+    uuid requested_by FK
+    uuid decision_by FK
+    uuid refunded_by FK
+    numeric refund_amount
+    varchar refund_reference
+    timestamptz requested_at
+    timestamptz decided_at
+    timestamptz refunded_at
+    timestamptz updated_at
+  }
+  CUSTOMER_RETURN_ITEMS {
+    int4 return_item_id PK
+    int4 return_id FK
+    int4 order_item_id FK
+    int4 quantity_requested
+    int4 quantity_approved
+    int4 quantity_received
+    int4 quantity_resalable
+    varchar condition_notes
+  }
+  OPERATIONS_NOTIFICATIONS {
+    int4 notification_id PK
+    text target_roles
+    varchar title
+    varchar message
+    text entity_type
+    int4 entity_id
+    uuid created_by FK
+    timestamptz created_at
+  }
+  OPERATIONS_NOTIFICATION_READS {
+    int4 notification_id PK,FK
+    uuid user_id PK,FK
+    timestamptz read_at
+  }
+  AUTH_USERS ||--|o USERS : "staff identity"
+  AUTH_USERS ||--|o CUSTOMER_PROFILES : "customer identity"
+  CATEGORIES ||--o{ PRODUCTS : "classifies"
+  SUPPLIERS |o--o{ PRODUCTS : "supplies"
+  PRODUCTS ||--o{ PRODUCT_VARIANTS : "has"
+  PRODUCTS ||--o{ PRODUCT_IMAGES : "gallery"
+  PRODUCT_VARIANTS |o--o{ PRODUCT_IMAGES : "variant photos"
+  PRODUCT_VARIANTS ||--o| INVENTORY : "stock record"
+  PRODUCT_VARIANTS ||--o{ INVENTORY_TRANSACTIONS : "ledger"
+  USERS |o--o{ INVENTORY_TRANSACTIONS : "records"
+  PRODUCT_VARIANTS ||--o{ SALE_ITEMS : "sold as"
+  SALES ||--|{ SALE_ITEMS : "contains"
+  USERS |o--o{ SALES : "records"
+  SUPPLIERS ||--o{ SUPPLIER_PRODUCTS : "offers"
+  PRODUCT_VARIANTS ||--o{ SUPPLIER_PRODUCTS : "sourced as"
+  SUPPLIERS ||--o{ PURCHASE_ORDERS : "receives"
+  USERS |o--o{ PURCHASE_ORDERS : "creates"
+  USERS |o--o{ PURCHASE_ORDERS : "approves"
+  PURCHASE_ORDERS ||--|{ PURCHASE_ORDER_ITEMS : "contains"
+  PRODUCT_VARIANTS ||--o{ PURCHASE_ORDER_ITEMS : "ordered as"
+  PURCHASE_ORDER_ITEMS ||--o{ PO_RECEIPTS : "received by"
+  USERS |o--o{ PO_RECEIPTS : "receives"
+  CUSTOMER_PROFILES ||--o{ CUSTOMER_ADDRESSES : "owns"
+  CUSTOMER_PROFILES ||--o{ CUSTOMER_WISHLISTS : "saves"
+  PRODUCTS ||--o{ CUSTOMER_WISHLISTS : "wishlisted"
+  CUSTOMER_PROFILES |o--o{ CUSTOMER_ORDERS : "places"
+  SHIPPING_ZONES |o--o{ CUSTOMER_ORDERS : "rates"
+  USERS |o--o{ CUSTOMER_ORDERS : "creates"
+  USERS |o--o{ CUSTOMER_ORDERS : "accepts"
+  CUSTOMER_ORDERS ||--|{ CUSTOMER_ORDER_ITEMS : "contains"
+  PRODUCT_VARIANTS ||--o{ CUSTOMER_ORDER_ITEMS : "ordered as"
+  CUSTOMER_ORDERS ||--o{ CUSTOMER_ORDER_EVENTS : "audit trail"
+  USERS |o--o{ CUSTOMER_ORDER_EVENTS : "staff actor"
+  AUTH_USERS |o--o{ CUSTOMER_ORDER_EVENTS : "customer actor"
+  CUSTOMER_ORDERS ||--o{ CUSTOMER_RETURN_REQUESTS : "returned via"
+  USERS ||--o{ CUSTOMER_RETURN_REQUESTS : "requests"
+  USERS |o--o{ CUSTOMER_RETURN_REQUESTS : "decides"
+  USERS |o--o{ CUSTOMER_RETURN_REQUESTS : "refunds"
+  CUSTOMER_RETURN_REQUESTS ||--|{ CUSTOMER_RETURN_ITEMS : "contains"
+  CUSTOMER_ORDER_ITEMS ||--o{ CUSTOMER_RETURN_ITEMS : "returned line"
+  OPERATIONS_NOTIFICATIONS ||--o{ OPERATIONS_NOTIFICATION_READS : "read by"
+  USERS ||--o{ OPERATIONS_NOTIFICATION_READS : "reads"
+  USERS |o--o{ OPERATIONS_NOTIFICATIONS : "creates"
+  SHIPPING_ZONES ||--o{ SHIPPING_ZONE_PROVINCES : "covers"
+  SIZES ||--o{ PRODUCT_SIZES : "sized as"
+  PRODUCTS ||--o{ PRODUCT_SIZES : "offers sizes"
+  PRODUCT_SIZES ||--o{ PRODUCT_VARIANTS : "variant size"
+  PRODUCT_SIZES ||--o{ PRODUCT_SIZE_EQUIVALENTS : "converts"
+  SIZES ||--o{ PRODUCT_SIZE_EQUIVALENTS : "equivalent"
+  COLORS ||--o{ PRODUCT_VARIANTS : "colored"
+  PRODUCT_IMAGES }o..|| PRODUCT_IMAGE_BUCKET : "storage_path object"
+  PRODUCT_IMAGE_BUCKET {
+    text bucket "product-images"
+    text file_path
+  }
+  %% PROPOSED integration layer (not yet applied to live DB)
+  INTEGRATION_CONNECTIONS {
+    int4 connection_id PK
+    text provider
+    varchar external_account_id
+    text status
+    text_array scopes
+    varchar credential_ref
+    timestamptz token_expires_at
+    uuid connected_by FK
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  INTEGRATION_WEBHOOK_EVENTS {
+    int4 event_id PK
+    text provider
+    varchar external_event_id
+    varchar event_type
+    jsonb payload
+    bool signature_valid
+    text status
+    timestamptz processed_at
+    timestamptz created_at
+  }
+  CHANNEL_PRODUCT_MAPPINGS {
+    int4 mapping_id PK
+    text provider
+    int4 variant_id FK
+    varchar external_product_id
+    varchar external_sku
+    timestamptz created_at
+  }
+  PAYMENT_TRANSACTIONS {
+    int4 payment_id PK
+    int4 order_id FK
+    text provider
+    varchar provider_payment_id
+    numeric amount
+    varchar currency
+    text method
+    text status
+    text checkout_url
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  SHIPMENTS {
+    int4 shipment_id PK
+    int4 order_id FK
+    text provider
+    varchar external_shipment_id
+    varchar waybill_number
+    varchar courier_name
+    varchar tracking_number
+    text status
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  SHIPMENT_EVENTS {
+    int4 shipment_event_id PK
+    int4 shipment_id FK
+    text status
+    varchar description
+    timestamptz occurred_at
+    jsonb raw_payload
+  }
+  USERS ||..o{ INTEGRATION_CONNECTIONS : "PROPOSED connects"
+  CUSTOMER_ORDERS ||..o{ PAYMENT_TRANSACTIONS : "PROPOSED paid via"
+  CUSTOMER_ORDERS ||..o{ SHIPMENTS : "PROPOSED shipped via"
+  PRODUCT_VARIANTS ||..o{ CHANNEL_PRODUCT_MAPPINGS : "PROPOSED mapped as"
+  SHIPMENTS ||..o{ SHIPMENT_EVENTS : "PROPOSED tracked by"

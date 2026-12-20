@@ -1,10 +1,11 @@
 'use client'
 
-import { Check, LoaderCircle, PackagePlus, Plus } from 'lucide-react'
+import { Check, LoaderCircle, PackagePlus, Plus, X } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { OperationsData } from '@/backend/operations/data'
-import { sizeSystemLabel, sizeSystemsForCategory, type SizeSystem } from '@/domain/catalog/sizing'
+import { categoryPreset } from '@/domain/catalog/category-presets'
+import { type SizeSystem } from '@/domain/catalog/sizing'
 
 type Props = {
   data: OperationsData
@@ -46,9 +47,7 @@ export function ProductCatalogPanel({
   const router = useRouter()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [variantRows, setVariantRows] = useState([{ id: 0 }])
   const [supplierCategoryId, setSupplierCategoryId] = useState(data.categories[0]?.id ?? '')
-  const nextVariantId = useRef(1)
   const product = data.products.find((item) => item.id === productId)
   const supplier = data.suppliers.find((item) => item.id === supplierId)
   const editing = mode === 'edit-product'
@@ -56,58 +55,127 @@ export function ProductCatalogPanel({
   const selectedCategory = product
     ? data.categories.find((category) => category.name === product.category)
     : data.categories.find((category) => category.id === supplierCategoryId)
-  const availableSizeSystems = sizeSystemsForCategory(selectedCategory?.name ?? '')
-  const sizeOptions = data.sizeOptions.filter((option) =>
-    availableSizeSystems.includes(option.system as SizeSystem),
+
+  const productVariants = data.variants.filter((variant) => variant.productId === productId)
+  const [sizes, setSizes] = useState<string[]>(() => [
+    ...new Set(productVariants.map((variant) => variant.size)),
+  ])
+  const [colors, setColors] = useState<string[]>(() => [
+    ...new Set(
+      productVariants
+        .map((variant) => variant.color)
+        .filter((color) => color && color.toLowerCase() !== 'standard'),
+    ),
+  ])
+  const [colorEnabled, setColorEnabled] = useState(
+    () =>
+      new Set(
+        productVariants
+          .map((variant) => variant.color)
+          .filter((color) => color && color.toLowerCase() !== 'standard'),
+      ).size > 0,
   )
+  const [newSize, setNewSize] = useState('')
+  const [newColor, setNewColor] = useState('')
+  const [bulkPrice, setBulkPrice] = useState('')
+  const [bulkCost, setBulkCost] = useState('')
+  const preset = categoryPreset(selectedCategory?.name)
+  const sizeSystemFor = (size: string): SizeSystem =>
+    (data.sizeOptions.find((option) => option.name.toLowerCase() === size.toLowerCase())
+      ?.system as SizeSystem | undefined) ??
+    preset?.sizeSystem ??
+    'apparel_alpha'
+  const existingByKey = new Map(
+    productVariants.map((variant) => [`${variant.size}__${variant.color}`, variant]),
+  )
+  const matrixRows = sizes.flatMap((size) =>
+    (colorEnabled ? (colors.length ? colors : ['Standard']) : ['Standard']).map((color) => ({
+      key: `${size}__${color}`,
+      size,
+      color,
+    })),
+  )
+  const variantCount = matrixRows.length
+  function applyCategoryPreset(categoryId: string) {
+    setSupplierCategoryId(categoryId)
+    if (editing) return
+    const category = data.categories.find((entry) => entry.id === categoryId)
+    const next = categoryPreset(category?.name)
+    if (next) {
+      setSizes(next.sizes)
+      setColorEnabled(next.colorAxisDefault)
+      if (!next.colorAxisDefault) setColors([])
+    }
+  }
 
   async function submit(formData: FormData) {
     if (pending) return
     setPending(true)
     setError('')
     try {
-      const variants = variantRows.map(({ id }) => ({
-        sizeOptionId: formData.get(`variant-${id}-sizeOptionId`),
-        color: formData.get(`variant-${id}-color`),
-        price: Number(formData.get(`variant-${id}-price`)),
-        cost: Number(formData.get(`variant-${id}-cost`)),
-        openingStock: Number(formData.get(`variant-${id}-openingStock`)),
-        reorderPoint: Number(formData.get(`variant-${id}-reorderPoint`)),
-        safetyStock: Number(formData.get(`variant-${id}-safetyStock`)),
+      const matrixVariants = matrixRows.map((row) => ({
+        size: row.size,
+        sizeSystem: sizeSystemFor(row.size),
+        color: row.color,
+        price: Number(formData.get(`variant-${row.key}-price`) ?? 0),
+        cost: Number(formData.get(`variant-${row.key}-cost`) ?? 0),
+        openingStock: Number(formData.get(`variant-${row.key}-openingStock`) ?? 0),
+        reorderPoint: Number(formData.get(`variant-${row.key}-reorderPoint`) ?? 0),
+        safetyStock: Number(formData.get(`variant-${row.key}-safetyStock`) ?? 0),
       }))
-      const result = creatingSupplierProduct
-        ? await runOperation({
-            action: 'create-supplier-product',
-            supplierId,
-            categoryId: formData.get('categoryId'),
-            description: formData.get('description'),
-            audience: formData.get('audience'),
-            name: formData.get('name'),
-            variants,
-          })
-        : mode === 'product' || editing
-          ? await runOperation({
-              action: editing ? 'update-product' : 'create-product',
-              categoryId: formData.get('categoryId'),
-              description: formData.get('description'),
-              audience: formData.get('audience'),
-              name: formData.get('name'),
-              ...(editing ? { productId } : {}),
-            })
-          : await runOperation({
-              action: 'create-product-variants',
-              productId,
-              variants,
-            })
+      if (!matrixVariants.length) throw new Error('Add at least one size before saving.')
+
+      if (creatingSupplierProduct) {
+        const result = await runOperation({
+          action: 'create-supplier-product',
+          supplierId,
+          categoryId: formData.get('categoryId'),
+          description: formData.get('description'),
+          audience: formData.get('audience'),
+          name: formData.get('name'),
+          variants: matrixVariants,
+        })
+        onComplete(
+          `${result?.name ?? 'Product'} and ${matrixVariants.length} variant(s) created for ${supplier?.name ?? 'the supplier'}.`,
+        )
+        router.refresh()
+        onClose()
+        return
+      }
+
+      let targetProductId = productId
+      if (mode === 'product') {
+        const created = await runOperation({
+          action: 'create-product',
+          categoryId: formData.get('categoryId'),
+          description: formData.get('description'),
+          audience: formData.get('audience'),
+          name: formData.get('name'),
+        })
+        targetProductId = created?.id
+      } else if (editing) {
+        await runOperation({
+          action: 'update-product',
+          categoryId: formData.get('categoryId'),
+          description: formData.get('description'),
+          audience: formData.get('audience'),
+          name: formData.get('name'),
+          productId,
+        })
+      }
+
+      await runOperation({
+        action: 'sync-product-variants',
+        productId: targetProductId,
+        variants: matrixVariants,
+      })
 
       onComplete(
         editing
-          ? `${result?.name ?? 'Product'} was updated.`
-          : creatingSupplierProduct
-            ? `${result?.name ?? 'Product'} and ${result?.variants?.length ?? 0} variant(s) created for ${supplier?.name ?? 'the supplier'}.`
-            : mode === 'product'
-              ? `${result?.name ?? 'Product'} was added.`
-              : `${result?.variants?.length ?? 0} variant(s) added to ${product?.name ?? 'product'}.`,
+          ? `${formData.get('name') ?? 'Product'} was updated.`
+          : mode === 'product'
+            ? `${formData.get('name') ?? 'Product'} was added with ${matrixVariants.length} variant(s).`
+            : `${matrixVariants.length} variant(s) saved for ${product?.name ?? 'product'}.`,
       )
       router.refresh()
       onClose()
@@ -215,7 +283,7 @@ export function ProductCatalogPanel({
                 <select
                   className="field"
                   name="categoryId"
-                  onChange={(event) => setSupplierCategoryId(event.target.value)}
+                  onChange={(event) => applyCategoryPreset(event.target.value)}
                   required
                   value={supplierCategoryId}
                 >
@@ -232,6 +300,7 @@ export function ProductCatalogPanel({
                 includeBlank={editing && !selectedCategory ? 'Choose a category' : undefined}
                 label="Category"
                 name="categoryId"
+                onChange={applyCategoryPreset}
                 options={data.categories.map((category) => ({
                   label: category.name,
                   value: category.id,
@@ -267,135 +336,223 @@ export function ProductCatalogPanel({
         </>
       ) : null}
 
-      {(mode === 'variants' || creatingSupplierProduct) && (
-        <>
+            <>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-            <strong className="block text-slate-950">
-              {creatingSupplierProduct ? 'Add the first variants' : product?.name}
-            </strong>
+            <strong className="block text-slate-950">Sizes &amp; colors</strong>
             <span className="mt-1 block">
-              Choose a size and color for each SKU. Add rows before saving to create them together.
+              Sizes are suggested from the category. Remove or add any size or color - existing
+              entries keep their stock and price.
             </span>
           </div>
-          {!sizeOptions.length && (
-            <p className="form-error" role="status">
-              No size options are available for this product category.
-            </p>
-          )}
-          {variantRows.map(({ id }, index) => (
-            <fieldset className="space-y-4 border-b border-slate-200 pb-5" key={id}>
-              <legend className="sr-only">Variant {index + 1}</legend>
-              <div className="flex items-center justify-between gap-3">
-                <span className="form-label">Variant {index + 1}</span>
-                {variantRows.length > 1 && (
+
+          <div className="space-y-2">
+            <span className="form-label">Sizes</span>
+            <div className="flex flex-wrap gap-2">
+              {sizes.map((size) => (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-sm"
+                  key={size}
+                >
+                  {size}
                   <button
-                    className="text-sm font-medium text-slate-500 underline-offset-4 hover:text-slate-900 hover:underline"
-                    disabled={pending}
-                    onClick={() => setVariantRows((rows) => rows.filter((row) => row.id !== id))}
+                    aria-label={`Remove size ${size}`}
+                    onClick={() => setSizes((list) => list.filter((entry) => entry !== size))}
                     type="button"
                   >
-                    Remove
+                    <X size={12} />
                   </button>
+                </span>
+              ))}
+              {!sizes.length && <span className="text-sm text-slate-500">No sizes yet.</span>}
+            </div>
+            <div className="flex gap-2">
+              <input
+                aria-label="Add size"
+                className="field max-w-40"
+                onChange={(event) => setNewSize(event.target.value)}
+                placeholder="Add size (e.g. XS)"
+                value={newSize}
+              />
+              <button
+                className="secondary-button"
+                onClick={() => {
+                  const value = newSize.trim()
+                  if (!value) return
+                  setSizes((list) => (list.includes(value) ? list : [...list, value]))
+                  setNewSize('')
+                }}
+                type="button"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input
+              checked={colorEnabled}
+              onChange={(event) => setColorEnabled(event.target.checked)}
+              type="checkbox"
+            />
+            Color variations (multi-color)
+          </label>
+
+          {colorEnabled && (
+            <div className="space-y-2">
+              <span className="form-label">Colors</span>
+              <div className="flex flex-wrap gap-2">
+                {colors.map((color) => (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-sm"
+                    key={color}
+                  >
+                    {color}
+                    <button
+                      aria-label={`Remove color ${color}`}
+                      onClick={() => setColors((list) => list.filter((entry) => entry !== color))}
+                      type="button"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                {!colors.length && (
+                  <span className="text-sm text-slate-500">Add a color to build the matrix.</span>
                 )}
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex gap-2">
+                <input
+                  aria-label="Add color"
+                  className="field max-w-40"
+                  onChange={(event) => setNewColor(event.target.value)}
+                  placeholder="Add color (e.g. Black)"
+                  value={newColor}
+                />
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    const value = newColor.trim()
+                    if (!value) return
+                    setColors((list) => (list.includes(value) ? list : [...list, value]))
+                    setNewColor('')
+                  }}
+                  type="button"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          )}
+
+          {matrixRows.length ? (
+            <>
+              <div className="flex flex-wrap items-end gap-3">
                 <label>
-                  <span className="form-label">Size</span>
-                  <select
-                    className="field"
-                    defaultValue=""
-                    name={`variant-${id}-sizeOptionId`}
-                    required
-                  >
-                    <option disabled value="">
-                      Select a size
-                    </option>
-                    {sizeOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.name} · {sizeSystemLabel(option.system as SizeSystem)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span className="form-label">Color</span>
+                  <span className="form-label">Apply price to all</span>
                   <input
-                    className="field"
-                    list={`catalog-colors-${id}`}
-                    name={`variant-${id}-color`}
-                    placeholder="Choose or enter a color"
-                    required
+                    className="field max-w-28"
+                    onChange={(event) => setBulkPrice(event.target.value)}
+                    step="0.01"
+                    type="number"
+                    value={bulkPrice}
                   />
-                  <datalist id={`catalog-colors-${id}`}>
-                    {data.colors.map((color) => (
-                      <option key={color.id} value={color.name} />
-                    ))}
-                  </datalist>
+                </label>
+                <label>
+                  <span className="form-label">Apply cost to all</span>
+                  <input
+                    className="field max-w-28"
+                    onChange={(event) => setBulkCost(event.target.value)}
+                    step="0.01"
+                    type="number"
+                    value={bulkCost}
+                  />
                 </label>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  defaultValue="0"
-                  label="Opening stock"
-                  min="0"
-                  name={`variant-${id}-openingStock`}
-                  required
-                  type="number"
-                />
-                <Field
-                  defaultValue="0"
-                  label="Price"
-                  min="0"
-                  name={`variant-${id}-price`}
-                  required
-                  step="0.01"
-                  type="number"
-                />
-                <Field
-                  defaultValue="0"
-                  label="Cost"
-                  min="0"
-                  name={`variant-${id}-cost`}
-                  required
-                  step="0.01"
-                  type="number"
-                />
-                <Field
-                  defaultValue="5"
-                  label="Reorder point"
-                  min="0"
-                  name={`variant-${id}-reorderPoint`}
-                  required
-                  type="number"
-                />
-                <Field
-                  defaultValue="3"
-                  label="Safety stock"
-                  min="0"
-                  name={`variant-${id}-safetyStock`}
-                  required
-                  type="number"
-                />
+              <div className="table-wrap max-h-[50vh] overflow-y-auto">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Size</th>
+                      <th>Color</th>
+                      <th>Price</th>
+                      <th>Cost</th>
+                      <th>Opening</th>
+                      <th>Reorder</th>
+                      <th>Safety</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matrixRows.map((row) => {
+                      const existing = existingByKey.get(row.key)
+                      return (
+                        <tr key={row.key}>
+                          <td>{row.size}</td>
+                          <td>{row.color}</td>
+                          <td>
+                            <input
+                              aria-label={`Price ${row.size} ${row.color}`}
+                              className="field max-w-24"
+                              defaultValue={existing?.price ?? 0}
+                              key={`price-${bulkPrice}`}
+                              name={`variant-${row.key}-price`}
+                              step="0.01"
+                              type="number"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              aria-label={`Cost ${row.size} ${row.color}`}
+                              className="field max-w-24"
+                              defaultValue={existing?.cost ?? 0}
+                              key={`cost-${bulkCost}`}
+                              name={`variant-${row.key}-cost`}
+                              step="0.01"
+                              type="number"
+                            />
+                          </td>
+                          <td>
+                            {existing ? (
+                              <span className="text-sm text-slate-500">{existing.stock} on hand</span>
+                            ) : (
+                              <input
+                                aria-label={`Opening stock ${row.size} ${row.color}`}
+                                className="field max-w-24"
+                                defaultValue={0}
+                                min={0}
+                                name={`variant-${row.key}-openingStock`}
+                                type="number"
+                              />
+                            )}
+                          </td>
+                          <td>
+                            <input
+                              aria-label={`Reorder point ${row.size} ${row.color}`}
+                              className="field max-w-24"
+                              defaultValue={existing?.reorderPoint ?? 5}
+                              name={`variant-${row.key}-reorderPoint`}
+                              type="number"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              aria-label={`Safety stock ${row.size} ${row.color}`}
+                              className="field max-w-24"
+                              defaultValue={existing?.safetyStock ?? 3}
+                              name={`variant-${row.key}-safetyStock`}
+                              type="number"
+                            />
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
-            </fieldset>
-          ))}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              className="secondary-button"
-              disabled={pending || variantRows.length >= 20}
-              onClick={() => {
-                const id = nextVariantId.current++
-                setVariantRows((rows) => [...rows, { id }])
-              }}
-              type="button"
-            >
-              <Plus aria-hidden="true" size={15} />
-              Add another variant
-            </button>
-            <span className="text-xs text-slate-500">{variantRows.length} of 20 variants</span>
-          </div>
-        </>
-      )}
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">Add at least one size to generate variants.</p>
+          )}
+      </>
 
       {error && (
         <p className="form-error" role="alert">
@@ -425,10 +582,10 @@ export function ProductCatalogPanel({
             : editing
               ? 'Save changes'
               : creatingSupplierProduct
-                ? `Create product with ${variantRows.length} variant${variantRows.length === 1 ? '' : 's'}`
+                ? `Create product with ${variantCount} variant${variantCount === 1 ? '' : 's'}`
                 : mode === 'product'
-                  ? 'Add product'
-                  : `Add ${variantRows.length} variant${variantRows.length === 1 ? '' : 's'}`}
+                  ? `Add product${variantCount ? ` (${variantCount} variant${variantCount === 1 ? '' : 's'})` : ''}`
+                  : `Add ${variantCount} variant${variantCount === 1 ? '' : 's'}`}
         </button>
       </div>
     </form>
@@ -460,6 +617,7 @@ function Select({
   name,
   options,
   required = true,
+  onChange,
 }: {
   defaultValue?: string
   includeBlank?: string
@@ -467,11 +625,18 @@ function Select({
   name: string
   options: Array<{ label: string; value: string }>
   required?: boolean
+  onChange?: (value: string) => void
 }) {
   return (
     <label>
       <span className="form-label">{label}</span>
-      <select className="field" defaultValue={defaultValue} name={name} required={required}>
+      <select
+        className="field"
+        defaultValue={defaultValue}
+        name={name}
+        onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+        required={required}
+      >
         {includeBlank && (
           <option disabled value="">
             {includeBlank}

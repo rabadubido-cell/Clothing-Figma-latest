@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
 import { LoaderCircle, LogOut, MapPin, PackageCheck, Plus } from 'lucide-react'
 import { isSizeSystem, sizeSystemLabel } from '@/domain/catalog/sizing'
+import { barangaysForCity, citiesForProvince, provinces } from '@/philippine-address-data'
 import { StoreThemeToggle } from './StoreThemeToggle'
 
 type Customer = { fullName: string; email: string; phone: string }
@@ -31,6 +32,7 @@ type AccountData = {
     courierName: string | null
     trackingNumber: string | null
     items: Array<{
+      id: string
       productName: string
       sku: string
       size: string
@@ -38,6 +40,28 @@ type AccountData = {
       color: string
       quantity: number
       unitPrice: number
+    }>
+  }>
+  returns: Array<{
+    id: string
+    number: string
+    orderNumber: string
+    status: string
+    condition: string
+    resolution: string
+    reason: string
+    customerMessage: string | null
+    requestedAt: string
+    refundAmount: number
+    items: Array<{
+      productName: string
+      sku: string
+      size: string
+      color: string
+      quantityRequested: number
+      quantityApproved: number
+      quantityReceived: number
+      quantityResalable: number
     }>
   }>
 }
@@ -56,7 +80,12 @@ export function CustomerAccount({
 }) {
   const router = useRouter()
   const [addingAddress, setAddingAddress] = useState(false)
+  const [addressProvince, setAddressProvince] = useState('')
+  const [addressCity, setAddressCity] = useState('')
   const [pending, setPending] = useState(false)
+  const [receivingId, setReceivingId] = useState('')
+  const [returnSuccess, setReturnSuccess] = useState('')
+  const [returnedOrderIds, setReturnedOrderIds] = useState<string[]>([])
   const [logoutPending, setLogoutPending] = useState(false)
   const [editingProfile, setEditingProfile] = useState(false)
   const [profilePending, setProfilePending] = useState(false)
@@ -94,12 +123,90 @@ export function CustomerAccount({
       const result = (await response.json()) as { error?: string }
       if (!response.ok) throw new Error(result.error ?? 'Unable to save this address.')
       setAddingAddress(false)
+      setAddressProvince('')
+      setAddressCity('')
       router.refresh()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to save this address.')
     } finally {
       pendingRef.current = false
       setPending(false)
+    }
+  }
+
+  async function confirmReceived(orderId: string) {
+    if (receivingId) return
+    setReceivingId(orderId)
+    setError('')
+    try {
+      const response = await fetch('/api/customer/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to confirm receipt.')
+      router.refresh()
+    } catch (receiveError) {
+      setError(receiveError instanceof Error ? receiveError.message : 'Unable to confirm receipt.')
+    } finally {
+      setReceivingId('')
+    }
+  }
+
+  async function requestReturn(orderId: string, form: FormData) {
+    if (receivingId) return
+    setReceivingId(`return-${orderId}`)
+    setError('')
+    try {
+      const order = data.orders.find((entry) => entry.id === orderId)
+      const items = (order?.items ?? []).map((item) => ({
+        orderItemId: item.id,
+        quantity: item.quantity,
+      }))
+      const response = await fetch('/api/customer/returns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId,
+          reason: form.get('reason'),
+          condition: form.get('condition'),
+          customerMessage: form.get('customerMessage'),
+          resolution: form.get('resolution'),
+          items,
+        }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to submit the return request.')
+      setReturnSuccess('Return request submitted. We will review it shortly.')
+      setReturnedOrderIds((current) => [...current, orderId])
+      router.refresh()
+    } catch (returnError) {
+      setError(
+        returnError instanceof Error ? returnError.message : 'Unable to submit the return request.',
+      )
+    } finally {
+      setReceivingId('')
+    }
+  }
+
+  async function cancelReturn(returnId: string) {
+    if (receivingId) return
+    setReceivingId(`cancel-${returnId}`)
+    setError('')
+    try {
+      const response = await fetch('/api/customer/returns', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnId }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to cancel this return.')
+      router.refresh()
+    } catch (cancelError) {
+      setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel this return.')
+    } finally {
+      setReceivingId('')
     }
   }
 
@@ -349,10 +456,93 @@ export function CustomerAccount({
                       {[order.courierName, order.trackingNumber].filter(Boolean).join(' · ')}
                     </p>
                   )}
+                  {order.status === 'in_transit' && (
+                    <button
+                      className="store-primary-button"
+                      disabled={receivingId === order.id}
+                      onClick={() => void confirmReceived(order.id)}
+                      type="button"
+                    >
+                      {receivingId === order.id ? 'Confirming…' : 'Order received'}
+                    </button>
+                  )}
                   {order.status === 'delivered' && (
-                    <p className="store-return-note">
-                      For help with an order, contact the shop within 7 days of delivery.
-                    </p>
+                    <>
+                      <p className="store-return-note">
+                        For help with an order, contact the shop within 7 days of delivery.
+                      </p>
+                      {returnSuccess && <p className="store-return-note">{returnSuccess}</p>}
+                      {(() => {
+                        const existingReturn = data.returns.find(
+                          (entry) => entry.orderNumber === order.number,
+                        )
+                        return existingReturn ? (
+                          <ReturnStatus
+                            number={existingReturn.number}
+                            status={existingReturn.status}
+                          />
+                        ) : (
+                          <details className="ops-order-action-details">
+                        <summary>Return or request replacement</summary>
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            void requestReturn(order.id, new FormData(event.currentTarget))
+                          }}
+                        >
+                          <ul className="store-order-items">
+                            {order.items.map((item) => (
+                              <li key={item.id}>
+                                {item.productName} · {item.color}/{item.size} × {item.quantity}
+                              </li>
+                            ))}
+                          </ul>
+                          <label>
+                            <span>Reason</span>
+                            <input maxLength={500} name="reason" required />
+                          </label>
+                          <label>
+                            <span>Item condition</span>
+                            <select defaultValue="other" name="condition">
+                              <option value="new">New / unused</option>
+                              <option value="damaged">Damaged</option>
+                              <option value="wrong_item">Wrong item</option>
+                              <option value="scam">Scam / counterfeit</option>
+                              <option value="missing_parts">Missing parts</option>
+                              <option value="other">Other</option>
+                            </select>
+                          </label>
+                          <label>
+                            <span>Message (optional)</span>
+                            <input maxLength={500} name="customerMessage" />
+                          </label>
+                          <label>
+                            <span>Resolution</span>
+                            <select defaultValue="refund" name="resolution">
+                              <option value="refund">Refund</option>
+                              <option value="exchange">Exchange</option>
+                              <option value="replacement">Replacement</option>
+                            </select>
+                          </label>
+                          <button
+                            className="store-primary-button"
+                            disabled={
+                              receivingId === `return-${order.id}` ||
+                              returnedOrderIds.includes(order.id)
+                            }
+                            type="submit"
+                          >
+                            {returnedOrderIds.includes(order.id)
+                              ? 'Request submitted'
+                              : receivingId === `return-${order.id}`
+                                ? 'Submitting…'
+                                : 'Submit return request'}
+                          </button>
+                        </form>
+                      </details>
+                        )
+                      })()}
+                    </>
                   )}
                 </article>
               ))}
@@ -362,6 +552,72 @@ export function CustomerAccount({
               <PackageCheck aria-hidden="true" size={21} />
               <strong>No orders yet</strong>
               <span>Your orders will appear here after checkout.</span>
+            </div>
+          )}
+        </section>
+
+        <section className="store-account-section">
+          <div className="store-account-section-heading">
+            <div>
+              <h2>My returns</h2>
+              <p>Return and replacement requests you have submitted.</p>
+            </div>
+          </div>
+          {data.returns.length ? (
+            <div className="store-order-list">
+              {data.returns.map((entry) => (
+                <article className="store-order" key={entry.id}>
+                  <div className="store-order-heading">
+                    <div>
+                      <strong>{entry.number}</strong>
+                      <span>
+                        {entry.orderNumber} ·{' '}
+                        {new Date(entry.requestedAt).toLocaleDateString('en-PH')}
+                      </span>
+                    </div>
+                    <span className="store-order-status">
+                      {entry.status.replaceAll('_', ' ')}
+                    </span>
+                  </div>
+                  <p className="store-return-note">
+                    {entry.reason} · {entry.condition.replaceAll('_', ' ')} · {entry.resolution}
+                    {entry.refundAmount > 0 ? ` · refund ${money(entry.refundAmount)}` : ''}
+                  </p>
+                  {entry.customerMessage && (
+                    <p className="store-return-note">Message: {entry.customerMessage}</p>
+                  )}
+                  <div className="store-order-items">
+                    {entry.items.map((line, index) => (
+                      <div key={`${entry.id}-${index}`}>
+                        <span>
+                          {line.productName} · {line.color}/{line.size} ×{' '}
+                          {line.quantityRequested}
+                        </span>
+                        <strong>
+                          approved {line.quantityApproved} · received {line.quantityReceived} ·
+                          resalable {line.quantityResalable}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                  {['pending_review', 'approved'].includes(entry.status) && (
+                    <button
+                      className="store-outline-button"
+                      disabled={receivingId === `cancel-${entry.id}`}
+                      onClick={() => void cancelReturn(entry.id)}
+                      type="button"
+                    >
+                      {receivingId === `cancel-${entry.id}` ? 'Cancelling…' : 'Cancel return'}
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="store-account-empty">
+              <PackageCheck aria-hidden="true" size={21} />
+              <strong>No returns yet</strong>
+              <span>Return and replacement requests will appear here.</span>
             </div>
           )}
         </section>
@@ -396,15 +652,55 @@ export function CustomerAccount({
               </label>
               <label>
                 <span>Province</span>
-                <input autoComplete="address-level1" name="province" required />
+                <select
+                  autoComplete="address-level1"
+                  name="province"
+                  onChange={(event) => {
+                    setAddressProvince(event.target.value)
+                    setAddressCity('')
+                  }}
+                  required
+                  value={addressProvince}
+                >
+                  <option value="">-- Province --</option>
+                  {provinces.map((province, index) => (
+                    <option key={`${province.code}-${index}`} value={province.name}>
+                      {province.name}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label>
                 <span>City / municipality</span>
-                <input autoComplete="address-level2" name="city" required />
+                <select
+                  autoComplete="address-level2"
+                  name="city"
+                  onChange={(event) => setAddressCity(event.target.value)}
+                  required
+                  value={addressCity}
+                >
+                  <option value="">-- City / Municipality --</option>
+                  {citiesForProvince(addressProvince).map((city, index) => (
+                    <option key={`${city.code}-${index}`} value={city.name}>
+                      {city.name}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label>
                 <span>Barangay</span>
-                <input name="barangay" required />
+                {barangaysForCity(addressProvince, addressCity).length ? (
+                  <select defaultValue="" name="barangay" required>
+                    <option value="">-- Barangay --</option>
+                    {barangaysForCity(addressProvince, addressCity).map((barangay, index) => (
+                      <option key={`${barangay}-${index}`} value={barangay}>
+                        {barangay}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input name="barangay" required />
+                )}
               </label>
               <label className="store-address-wide">
                 <span>Street address</span>
@@ -467,6 +763,39 @@ export function CustomerAccount({
           )}
         </section>
       </main>
+    </div>
+  )
+}
+
+const RETURN_STEPS = [
+  'pending_review',
+  'approved',
+  'picked_up',
+  'in_transit_to_port',
+  'in_transit',
+  'heading_to_destination',
+  'out_for_return',
+  'received',
+  'restocked',
+]
+
+function ReturnStatus({ number, status }: { number: string; status: string }) {
+  const index = RETURN_STEPS.indexOf(status)
+  return (
+    <div className="store-return-note">
+      <p>
+        <strong>Return {number}</strong> · {status.replaceAll('_', ' ')}
+      </p>
+      <ol className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+        {RETURN_STEPS.map((step, stepIndex) => (
+          <li
+            className={stepIndex <= index ? 'font-medium text-teal-700' : 'text-slate-400'}
+            key={step}
+          >
+            {stepIndex + 1}. {step.replaceAll('_', ' ')}
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }
