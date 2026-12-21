@@ -5,6 +5,7 @@ import type { SalesAnalyticsRow } from '@/domain/commerce/sales-analytics'
 import {
   filterSalesRange,
   getRevenueScale,
+  niceAxisTicks,
   sumNetSalesByCategory,
   sumNetSalesByMonth,
   type SalesRange,
@@ -49,6 +50,7 @@ function monthIndex(month: string) {
 }
 
 function NetSalesChart({ rows }: { rows: ReturnType<typeof sumNetSalesByMonth> }) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   if (!rows.length) {
     return (
       <p className="sales-chart-empty">
@@ -66,13 +68,18 @@ function NetSalesChart({ rows }: { rows: ReturnType<typeof sumNetSalesByMonth> }
   const plotWidth = width - left - right
   const plotHeight = height - top - bottom
   const revenueScale = getRevenueScale(rows.map((row) => row.netRevenue))
+  const ticks = niceAxisTicks(revenueScale.min, revenueScale.max, 4)
+  const axisMin = ticks[0]
+  const axisMax = ticks[ticks.length - 1]
+  const axisSpan = Math.max(1, axisMax - axisMin)
+  const yForValue = (value: number) => top + ((axisMax - value) / axisSpan) * plotHeight
   const firstMonth = monthIndex(rows[0].month)
   const lastMonth = monthIndex(rows[rows.length - 1].month)
   const monthSpan = Math.max(1, lastMonth - firstMonth)
   const points = rows.map((row) => ({
     ...row,
     x: left + ((monthIndex(row.month) - firstMonth) / monthSpan) * plotWidth,
-    y: top + ((revenueScale.max - row.netRevenue) / revenueScale.span) * plotHeight,
+    y: yForValue(row.netRevenue),
   }))
   const segments: typeof points[] = []
   for (const point of points) {
@@ -87,6 +94,25 @@ function NetSalesChart({ rows }: { rows: ReturnType<typeof sumNetSalesByMonth> }
     }
   }
   const labelIndices = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])]
+  const hovered = hoverIndex != null ? points[hoverIndex] : null
+  const tooltipWidth = 200
+  const tooltipX = hovered ? Math.min(Math.max(hovered.x + 8, left), width - right - tooltipWidth) : 0
+  const handleMove = (event: React.PointerEvent<SVGRectElement>) => {
+    const svg = event.currentTarget.ownerSVGElement
+    if (!svg) return
+    const rect = svg.getBoundingClientRect()
+    const viewX = ((event.clientX - rect.left) / rect.width) * width
+    let nearest = 0
+    let best = Infinity
+    points.forEach((point, index) => {
+      const distance = Math.abs(point.x - viewX)
+      if (distance < best) {
+        best = distance
+        nearest = index
+      }
+    })
+    setHoverIndex(nearest)
+  }
 
   return (
     <>
@@ -102,20 +128,13 @@ function NetSalesChart({ rows }: { rows: ReturnType<typeof sumNetSalesByMonth> }
           <desc id="sales-trend-description">
             Recorded months only. Canceled sales are excluded and returned revenue is deducted.
           </desc>
-          {[0, 0.5, 1].map((fraction) => {
-            const y = top + plotHeight * fraction
-            const value = revenueScale.max - revenueScale.span * fraction
+          {ticks.map((tick) => {
+            const y = yForValue(tick)
             return (
-              <g key={fraction}>
-                <line
-                  className="sales-chart-gridline"
-                  x1={left}
-                  x2={width - right}
-                  y1={y}
-                  y2={y}
-                />
+              <g key={tick}>
+                <line className="sales-chart-gridline" x1={left} x2={width - right} y1={y} y2={y} />
                 <text className="sales-chart-axis-label" textAnchor="end" x={left - 10} y={y + 4}>
-                  {compactMoney(value)}
+                  {compactMoney(tick)}
                 </text>
               </g>
             )
@@ -152,6 +171,42 @@ function NetSalesChart({ rows }: { rows: ReturnType<typeof sumNetSalesByMonth> }
               </text>
             )
           })}
+        <rect
+          fill="transparent"
+          height={plotHeight}
+          onPointerLeave={() => setHoverIndex(null)}
+          onPointerMove={handleMove}
+          width={plotWidth}
+          x={left}
+          y={top}
+        />
+        {hovered && (
+          <g pointerEvents="none">
+            <line
+              stroke="currentColor"
+              strokeOpacity={0.25}
+              x1={hovered.x}
+              x2={hovered.x}
+              y1={top}
+              y2={top + plotHeight}
+            />
+            <circle cx={hovered.x} cy={hovered.y} fill="var(--ops-accent)" r={4} />
+            <rect
+              fill="rgba(15,23,42,0.94)"
+              height={54}
+              rx={8}
+              width={tooltipWidth}
+              x={tooltipX}
+              y={top}
+            />
+            <text fill="#fff" fontSize={13} x={tooltipX + 10} y={top + 22}>
+              {monthLabel(hovered.month)}
+            </text>
+            <text fill="#fff" fontSize={13} fontWeight={600} x={tooltipX + 10} y={top + 42}>
+              {money(hovered.netRevenue)}
+            </text>
+          </g>
+        )}
         </svg>
       </div>
       <details className="chart-data-details">

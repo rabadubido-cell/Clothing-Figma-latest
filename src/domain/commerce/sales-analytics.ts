@@ -16,6 +16,22 @@ export function getRevenueScale(values: number[]) {
   return { min, max, span, zeroPosition: (-min / span) * 100 }
 }
 
+/** Rounded axis tick values that adapt to the data range (1/2/5 × 10ⁿ steps). */
+export function niceAxisTicks(min: number, max: number, count = 4): number[] {
+  const span = Math.max(1, max - min)
+  const rough = span / count
+  const pow = 10 ** Math.floor(Math.log10(rough))
+  const n = rough / pow
+  const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow
+  const start = Math.floor(min / step) * step
+  const end = Math.ceil(max / step) * step
+  const ticks: number[] = []
+  for (let value = start; value <= end + step / 2; value += step) {
+    ticks.push(Math.round(value * 1000) / 1000)
+  }
+  return ticks.length ? ticks : [0, 1]
+}
+
 export function filterSalesRange(
   rows: SalesAnalyticsRow[],
   range: SalesRange,

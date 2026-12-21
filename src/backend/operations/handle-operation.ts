@@ -118,6 +118,8 @@ export async function handleOperation(request: Request) {
           return createTikTokOrder(input, user, tx)
         case 'mark-notification-read':
           return markNotificationRead(input, user, tx)
+        case 'mark-all-notifications-read':
+          return markAllNotificationsRead(user, tx)
         case 'customer-return-create':
           return createCustomerReturn(input, user, tx)
         case 'customer-return-decision':
@@ -140,6 +142,8 @@ export async function handleOperation(request: Request) {
           return stockIn(input, user, tx)
         case 'qr-stock-in':
           return stockInFromQr(input, user, tx)
+        case 'qr-stock-out':
+          return stockOutFromQr(input, user, tx)
         case 'create-product':
           return createProduct(input, user, tx)
         case 'create-supplier-product':
@@ -214,6 +218,8 @@ export async function handleOperation(request: Request) {
           return shipTransfer(input, user, tx)
         case 'receive-transfer':
           return receiveTransfer(input, user, tx)
+        case 'advance-transfer':
+          return advanceTransfer(input, user, tx)
         case 'cancel-transfer':
           return cancelTransfer(input, user, tx)
         case 'create-material':
@@ -236,6 +242,8 @@ export async function handleOperation(request: Request) {
           return testIntegrationConnection(input, user, tx)
         case 'retry-webhook-event':
           return retryWebhookEvent(input, user, tx)
+        case 'simulate-webhook-event':
+          return simulateWebhookEvent(user, tx)
         case 'upsert-channel-mapping':
           return upsertChannelMapping(input, user, tx)
         case 'delete-channel-mapping':
@@ -868,6 +876,21 @@ async function markNotificationRead(
     on conflict (notification_id, user_id) do nothing
   `
   return { notificationId: String(notificationId), read: true }
+}
+
+async function markAllNotificationsRead(
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  const inserted = await tx<{ notification_id: number }[]>`
+    insert into public.operations_notification_reads (notification_id, user_id)
+    select n.notification_id, ${user!.id}::uuid
+    from public.operations_notifications n
+    where n.target_roles @> ARRAY[${user!.role}]::text[]
+    on conflict (notification_id, user_id) do nothing
+    returning notification_id
+  `
+  return { marked: inserted.length }
 }
 
 function positiveId(value: unknown, label: string) {
@@ -1881,6 +1904,38 @@ async function stockInFromQr(
     reference,
     warehouseIdFor(input),
   )
+}
+
+async function stockOutFromQr(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, ['administrator', 'inventory', 'manager', 'production'])
+  const parsed = parseInventoryQr(text(input, 'qrPayload'))
+  const warehouseId = warehouseIdFor(input)
+  const variant = await loadVariant(tx, parsed.variant, warehouseId)
+  const current = await lockStock(tx, variant.variant_id, warehouseId)
+  const balance = adjustStock(current, -parsed.quantity, 'QR stock out')
+  const reference =
+    typeof input.reference === 'string' && input.reference.trim()
+      ? input.reference.trim()
+      : `QR-OUT-${Date.now()}`
+  await saveStock(
+    tx,
+    variant.variant_id,
+    warehouseId,
+    'ADJUSTMENT',
+    -parsed.quantity,
+    remark('QR stock out', reference),
+    user!.id,
+  )
+  return {
+    variantId: String(variant.variant_id),
+    sku: variant.sku,
+    quantity: parsed.quantity,
+    balance,
+  }
 }
 
 async function verifyStockInTargets(input: Input, tx: Tx, productReference: string, size: string) {
@@ -3490,7 +3545,8 @@ async function shipTransfer(
   }
   await tx`
     update public.warehouse_transfers
-    set status = 'in_transit', shipped_by = ${user!.id}::uuid, shipped_at = now(), updated_at = now()
+    set status = 'in_transit', tracking_status = 'out_for_transfer',
+      shipped_by = ${user!.id}::uuid, shipped_at = now(), updated_at = now()
     where transfer_id = ${transferId}
   `
   return { id: String(transferId), number: transfer.transfer_number, status: 'in_transit' }
@@ -3521,7 +3577,8 @@ async function receiveTransfer(
   }
   await tx`
     update public.warehouse_transfers
-    set status = 'received', received_by = ${user!.id}::uuid, received_at = now(), updated_at = now()
+    set status = 'received', tracking_status = 'delivered',
+      received_by = ${user!.id}::uuid, received_at = now(), updated_at = now()
     where transfer_id = ${transferId}
   `
   return { id: String(transferId), number: transfer.transfer_number, status: 'received' }
@@ -3544,6 +3601,28 @@ async function cancelTransfer(
     where transfer_id = ${transferId}
   `
   return { id: String(transferId), number: transfer.transfer_number, status: 'cancelled' }
+}
+
+async function advanceTransfer(
+  input: Input,
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, WAREHOUSE_OPERATOR_ROLES)
+  const transferId = positiveId(input.transferId, 'transfer')
+  const next = text(input, 'nextStatus')
+  if (!['near_warehouse', 'offloading'].includes(next)) {
+    throw new BusinessRuleError('Choose a valid transfer tracking status.')
+  }
+  const { transfer } = await lockTransfer(tx, transferId)
+  if (transfer.status !== 'in_transit') {
+    throw new BusinessRuleError('Only an in-transit transfer can be updated.')
+  }
+  await tx`
+    update public.warehouse_transfers set tracking_status = ${next}, updated_at = now()
+    where transfer_id = ${transferId}
+  `
+  return { id: String(transferId), trackingStatus: next }
 }
 
 async function createMaterial(
@@ -3912,13 +3991,18 @@ async function createIntegrationConnection(
     throw new BusinessRuleError('Choose a supported integration provider.')
   }
   const displayName = text(input, 'displayName')
+  const scopes = Array.isArray(input.scopes)
+    ? input.scopes.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+    : []
   const existing = await tx`
     select 1 from public.integration_connections where provider = ${provider}
   `
   if (existing.length) throw new BusinessRuleError('That provider already has a connection.')
   const rows = await tx<{ connection_id: number }[]>`
-    insert into public.integration_connections (provider, display_name, external_account_id)
-    values (${provider}, ${displayName}, ${optionalText(input, 'externalAccountId') ?? null})
+    insert into public.integration_connections (provider, display_name, external_account_id, scopes)
+    values (
+      ${provider}, ${displayName}, ${optionalText(input, 'externalAccountId') ?? null}, ${scopes}
+    )
     returning connection_id
   `
   return { id: String(rows[0].connection_id), provider }
@@ -3932,10 +4016,14 @@ async function updateIntegrationConnection(
   requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
   const connectionId = positiveId(input.connectionId, 'connection')
   const displayName = text(input, 'displayName')
+  const scopes = Array.isArray(input.scopes)
+    ? input.scopes.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+    : []
   const rows = await tx`
     update public.integration_connections
     set display_name = ${displayName},
         external_account_id = ${optionalText(input, 'externalAccountId') ?? null},
+        scopes = ${scopes},
         updated_at = now()
     where connection_id = ${connectionId}
     returning connection_id
@@ -3984,6 +4072,30 @@ async function retryWebhookEvent(
   `
   if (!rows.length) throw new BusinessRuleError('Only an unprocessed event can be retried.')
   return { id: String(eventId), status: 'pending' }
+}
+
+async function simulateWebhookEvent(
+  user: Awaited<ReturnType<typeof getCurrentUser>>,
+  tx: Tx,
+) {
+  requireRole(user!.role as StaffRole, OPERATIONS_ADMIN_ROLES)
+  const providers = ['tiktok-shop', 'payment', 'courier'] as const
+  const provider = providers[Math.floor(Math.random() * providers.length)]
+  const eventType =
+    provider === 'payment'
+      ? 'payment.paid'
+      : provider === 'courier'
+        ? 'shipment.in_transit'
+        : 'order.created'
+  const externalEventId = `SIM-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  const payload = JSON.stringify({ simulated: true, provider, eventType, at: new Date().toISOString() })
+  const rows = await tx<{ event_id: number }[]>`
+    insert into public.integration_webhook_events
+      (provider, external_event_id, event_type, payload, signature_valid, status)
+    values (${provider}, ${externalEventId}, ${eventType}, ${payload}::jsonb, true, 'received')
+    returning event_id
+  `
+  return { id: String(rows[0].event_id), provider, eventType }
 }
 
 async function upsertChannelMapping(

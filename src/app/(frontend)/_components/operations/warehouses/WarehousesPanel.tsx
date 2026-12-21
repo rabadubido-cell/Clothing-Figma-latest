@@ -65,13 +65,29 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
     [{ variantId: data.variants[0]?.id ?? '', quantity: 1 }],
   )
   const [transferNotes, setTransferNotes] = useState('')
+  const [transferFormOpen, setTransferFormOpen] = useState(false)
   const [selectedLocation, setSelectedLocation] = useState('all')
+  const [inventorySearch, setInventorySearch] = useState('')
+  const [inventoryStockFilter, setInventoryStockFilter] = useState('all')
+  const [inventorySort, setInventorySort] = useState<'onHand' | 'reserved' | 'available'>('onHand')
 
   const canManage = ['administrator', 'manager', 'inventory'].includes(role)
   const activeLocations = data.locations.filter((location) => location.active)
-  const inventory = data.locationInventory.filter(
-    (item) => selectedLocation === 'all' || item.warehouseId === selectedLocation,
-  )
+  const inventory = data.locationInventory
+    .filter((item) => selectedLocation === 'all' || item.warehouseId === selectedLocation)
+    .filter((item) => {
+      const needle = inventorySearch.trim().toLowerCase()
+      if (!needle) return true
+      return `${item.warehouse} ${item.product} ${item.sku}`.toLowerCase().includes(needle)
+    })
+    .filter((item) => {
+      if (inventoryStockFilter === 'out') return item.onHand <= 0
+      if (inventoryStockFilter === 'low') return item.onHand > 0 && item.onHand <= item.reorderPoint
+      if (inventoryStockFilter === 'over') return item.onHand > item.reorderPoint * 3
+      if (inventoryStockFilter === 'in') return item.onHand > 0
+      return true
+    })
+    .sort((a, b) => b[inventorySort] - a[inventorySort])
 
   async function act(key: string, body: Record<string, unknown>, message: string) {
     if (pending) return false
@@ -113,7 +129,7 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
   }
 
   async function createTransfer() {
-    await act(
+    const ok = await act(
       'create-transfer',
       {
         action: 'create-transfer',
@@ -127,6 +143,8 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
       },
       'Stock transfer drafted.',
     )
+    if (!ok) return
+    setTransferFormOpen(false)
     setTransferNotes('')
   }
 
@@ -347,8 +365,40 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
               </option>
             ))}
           </select>
+          <input
+            aria-label="Search by location, product, or SKU"
+            className="field max-w-xs"
+            onChange={(event) => setInventorySearch(event.target.value)}
+            placeholder="Search location, product, SKU"
+            type="search"
+            value={inventorySearch}
+          />
+          <select
+            aria-label="Filter by stock state"
+            className="field max-w-40"
+            onChange={(event) => setInventoryStockFilter(event.target.value)}
+            value={inventoryStockFilter}
+          >
+            <option value="all">All stock</option>
+            <option value="in">In stock</option>
+            <option value="low">Low stock</option>
+            <option value="out">Out of stock</option>
+            <option value="over">Overstock</option>
+          </select>
+          <select
+            aria-label="Sort by"
+            className="field max-w-40"
+            onChange={(event) =>
+              setInventorySort(event.target.value as 'onHand' | 'reserved' | 'available')
+            }
+            value={inventorySort}
+          >
+            <option value="onHand">Sort: On hand</option>
+            <option value="reserved">Sort: Reserved</option>
+            <option value="available">Sort: Available</option>
+          </select>
         </div>
-        <div className="table-wrap max-h-80 overflow-y-auto">
+        <div className="table-wrap max-h-[34rem] overflow-y-auto">
           <table>
             <thead>
               <tr>
@@ -517,13 +567,23 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
       <section className="surface">
         <div className="section-heading">
           <div>
-            <h2>Stock transfers</h2>
-            <p>Draft, ship from source, then receive at destination.</p>
+            <h2>Transfer history</h2>
+            <p>Track transfers from out-for-transfer through delivered.</p>
           </div>
+          {canManage && activeLocations.length >= 2 && (
+            <button
+              className="primary-button"
+              onClick={() => setTransferFormOpen(true)}
+              type="button"
+            >
+              <Plus size={15} /> Create transfer
+            </button>
+          )}
         </div>
-        {canManage && activeLocations.length >= 2 && (
+        {canManage && activeLocations.length >= 2 && transferFormOpen && (
+          <FormModal onClose={() => setTransferFormOpen(false)} title="Create stock transfer">
           <form
-            className="grid gap-4 border-b border-slate-100 p-5 sm:grid-cols-2"
+            className="grid gap-4 sm:grid-cols-2"
             onSubmit={(event) => {
               event.preventDefault()
               void createTransfer()
@@ -649,6 +709,7 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
               </button>
             </div>
           </form>
+          </FormModal>
         )}
         <div className="table-wrap max-h-80 overflow-y-auto">
           <table>
@@ -677,7 +738,11 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
                   </td>
                   <td>{formatDate(transfer.shippedAt)}</td>
                   <td>
-                    <span className="status status-neutral">{transfer.status}</span>
+                    <span className="status status-neutral">
+                      {transfer.trackingStatus
+                        ? transfer.trackingStatus.replaceAll('_', ' ')
+                        : transfer.status}
+                    </span>
                   </td>
                   <td>
                     <button
@@ -720,20 +785,47 @@ export function WarehousesPanel({ data, role, onComplete }: Props) {
                       </>
                     )}
                     {canManage && transfer.status === 'in-transit' && (
-                      <button
-                        className="text-action"
-                        disabled={pending !== ''}
-                        onClick={() =>
-                          void act(
-                            `receive-${transfer.id}`,
-                            { action: 'receive-transfer', transferId: transfer.id },
-                            `${transfer.number} received at ${transfer.destination}.`,
-                          )
-                        }
-                        type="button"
-                      >
-                        Confirm receipt
-                      </button>
+                      <>
+                        {transfer.trackingStatus !== 'offloading' && (
+                          <button
+                            className="text-action"
+                            disabled={pending !== ''}
+                            onClick={() =>
+                              void act(
+                                `advance-${transfer.id}`,
+                                {
+                                  action: 'advance-transfer',
+                                  transferId: transfer.id,
+                                  nextStatus:
+                                    transfer.trackingStatus === 'near_warehouse'
+                                      ? 'offloading'
+                                      : 'near_warehouse',
+                                },
+                                `${transfer.number} updated.`,
+                              )
+                            }
+                            type="button"
+                          >
+                            {transfer.trackingStatus === 'near_warehouse'
+                              ? 'Offloading'
+                              : 'Near Warehouse'}
+                          </button>
+                        )}
+                        <button
+                          className="text-action ml-2"
+                          disabled={pending !== ''}
+                          onClick={() =>
+                            void act(
+                              `receive-${transfer.id}`,
+                              { action: 'receive-transfer', transferId: transfer.id },
+                              `${transfer.number} received at ${transfer.destination}.`,
+                            )
+                          }
+                          type="button"
+                        >
+                          Confirm receipt
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>

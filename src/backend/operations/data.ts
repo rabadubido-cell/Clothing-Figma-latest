@@ -37,6 +37,23 @@ const splitRemarks = (remarks: string | null): { reason: string; reference: stri
   return { reason: value.slice(0, separator).trim(), reference: value.slice(separator + 4).trim() }
 }
 
+const CHANNEL_ALIASES: Array<[RegExp, string]> = [
+  [/tiktok/i, 'TikTok Shop'],
+  [/shopee/i, 'Shopee'],
+  [/lazada/i, 'Lazada'],
+  [/instagram|\big\b/i, 'Instagram'],
+  [/website|online|store|web/i, 'Online Store'],
+]
+
+/** Collapse channel spellings ("Website", "online", …) into canonical labels. */
+function normalizeChannel(value: string) {
+  const raw = (value ?? '').trim()
+  for (const [pattern, label] of CHANNEL_ALIASES) {
+    if (pattern.test(raw)) return label
+  }
+  return raw || 'Online Store'
+}
+
 const transactionTypeMap: Record<string, string> = {
   SALE: 'sale',
   CANCELLATION: 'cancellation',
@@ -736,13 +753,18 @@ const dayKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
 /** Units on hand for each of the last 30 days, reconstructed from the ledger. */
-function buildStockTimeline(currentTotal: number, changes: Array<{ day: string; net: number }>) {
+function buildStockTimeline(
+  currentTotal: number,
+  changes: Array<{ day: string; net: number }>,
+  supply: Array<{ day: string; inbound: number; reserved: number }> = [],
+) {
   const netByDay = new Map<string, number>()
   for (const change of changes) {
     netByDay.set(change.day, (netByDay.get(change.day) ?? 0) + toNumber(change.net))
   }
+  const supplyByDay = new Map(supply.map((entry) => [entry.day, entry]))
   const totalNet = [...netByDay.values()].reduce((sum, net) => sum + net, 0)
-  const timeline: Array<{ date: string; onHand: number }> = []
+  const timeline: Array<{ date: string; onHand: number; inbound: number; reserved: number }> = []
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   let onHand = currentTotal - totalNet
@@ -751,7 +773,13 @@ function buildStockTimeline(currentTotal: number, changes: Array<{ day: string; 
   for (let day = new Date(start); day <= today; day.setDate(day.getDate() + 1)) {
     const key = dayKey(day)
     onHand += netByDay.get(key) ?? 0
-    timeline.push({ date: key, onHand: Math.max(0, onHand) })
+    const entry = supplyByDay.get(key)
+    timeline.push({
+      date: key,
+      onHand: Math.max(0, onHand),
+      inbound: entry?.inbound ?? 0,
+      reserved: entry?.reserved ?? 0,
+    })
   }
   return timeline
 }
@@ -909,6 +937,37 @@ async function getActivity() {
   `
   const row = rows[0]
   const totalStock = toNumber(row?.totalStock)
+  let supplySeries: Array<{ day: string; inbound: number; reserved: number }> = []
+  try {
+    supplySeries = await sql<{ day: string; inbound: number; reserved: number }[]>`
+      with days as (
+        select generate_series(
+          (current_date - interval '29 days')::date, current_date, interval '1 day'
+        )::date as day
+      )
+      select
+        to_char(d.day, 'YYYY-MM-DD') as day,
+        coalesce((
+          select sum(poi.quantity_ordered - poi.quantity_received)
+          from public.purchase_order_items poi
+          join public.purchase_orders po on po.purchase_order_id = poi.purchase_order_id
+          where po.created_at::date <= d.day
+            and po.status not in ('Received', 'Cancelled', 'Rejected')
+        ), 0)::int as inbound,
+        coalesce((
+          select sum(coi.quantity)
+          from public.customer_order_items coi
+          join public.customer_orders o on o.order_id = coi.order_id
+          where o.created_at::date <= d.day
+            and (o.delivered_at is null or o.delivered_at::date > d.day)
+            and o.status in ('pending_review', 'accepted', 'preparing', 'in_transit')
+        ), 0)::int as reserved
+      from days d
+      order by d.day
+    `
+  } catch {
+    supplySeries = []
+  }
   return {
     transactions: (row?.transactions ?? []).map((item) => ({
       id: String(item.id),
@@ -922,7 +981,7 @@ async function getActivity() {
     sales: (row?.sales ?? []).map((item) => ({
       id: String(item.id),
       reference: item.reference,
-      channel: item.channel,
+      channel: normalizeChannel(item.channel),
       date: toISO(item.date) ?? new Date().toISOString(),
       status: (item.status ?? '').toLowerCase(),
       total: toNumber(item.total),
@@ -935,7 +994,7 @@ async function getActivity() {
         returnedQuantity: toNumber(line.returned),
       })),
     })),
-    stockTimeline: buildStockTimeline(totalStock, row?.dailyChanges ?? []),
+    stockTimeline: buildStockTimeline(totalStock, row?.dailyChanges ?? [], supplySeries),
     salesAnalytics: (row?.salesAnalytics ?? []).map((item) => ({
       month: item.month,
       category: item.category,
@@ -1103,6 +1162,7 @@ async function getSupplyChain(): Promise<{
     createdAt: string
     notes: string | null
     status: string
+    trackingStatus: string | null
   }>
   materials: Array<{
     id: string
@@ -1352,30 +1412,32 @@ async function getSupplyChain(): Promise<{
       ) x) as warehouses,
       (select coalesce(json_agg(x.obj), '[]'::json) from (
         select json_build_object(
-          'warehouseId', i.warehouse_id,
+          'warehouseId', w.warehouse_id,
           'warehouse', w.warehouse_name,
           'warehouseCode', w.warehouse_code,
-          'variantId', i.variant_id,
+          'variantId', v.variant_id,
           'product', p.product_name,
           'sku', v.sku,
           'size', v.size,
           'color', v.color,
-          'onHand', i.quantity_on_hand,
+          'onHand', coalesce(i.quantity_on_hand, 0),
           'reserved', coalesce((
             select sum(oi.quantity)
             from public.customer_order_items oi
             join public.customer_orders o on o.order_id = oi.order_id
-            where oi.variant_id = i.variant_id
-              and o.warehouse_id = i.warehouse_id
+            where oi.variant_id = v.variant_id
+              and o.warehouse_id = w.warehouse_id
               and o.status in ('pending_review', 'accepted', 'preparing')
           ), 0),
-          'reorderPoint', i.reorder_point,
-          'safetyStock', i.safety_stock
+          'reorderPoint', coalesce(i.reorder_point, 0),
+          'safetyStock', coalesce(i.safety_stock, 0)
         ) as obj
-        from public.inventory i
-        join public.warehouses w on w.warehouse_id = i.warehouse_id
-        join public.product_variants v on v.variant_id = i.variant_id
+        from public.warehouses w
+        cross join public.product_variants v
         join public.products p on p.product_id = v.product_id
+        left join public.inventory i
+          on i.variant_id = v.variant_id and i.warehouse_id = w.warehouse_id
+        where w.active = true and v.active = true
         order by w.is_default desc, w.warehouse_name, p.product_name, v.sku
         limit 500
       ) x) as "locationInventory",
@@ -1413,7 +1475,8 @@ async function getSupplyChain(): Promise<{
           'receivedAt', t.received_at,
           'createdAt', t.created_at,
           'notes', t.notes,
-          'status', replace(t.status, '_', '-')
+          'status', replace(t.status, '_', '-'),
+          'trackingStatus', t.tracking_status
         ) as obj
         from public.warehouse_transfers t
         join public.warehouses sw on sw.warehouse_id = t.source_warehouse_id
@@ -1693,6 +1756,7 @@ async function getSupplyChain(): Promise<{
       createdAt: toISO(item.createdAt) ?? new Date().toISOString(),
       notes: item.notes ?? null,
       status: item.status,
+      trackingStatus: (item.trackingStatus as string | null) ?? null,
     })),
     materials: (row?.materials ?? []).map((item) => {
       const onHand = toNumber(item.onHand)

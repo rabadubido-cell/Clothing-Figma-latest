@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { OperationsData } from '@/backend/operations/data'
 import { parseInventoryQr } from '@/domain/inventory/qr-stock'
 
-export type InventoryActionMode = 'delete-product' | 'qr-stock-in' | 'stock-in'
+export type InventoryActionMode = 'delete-product' | 'qr-stock-in' | 'qr-stock-out' | 'stock-in'
 
 type Props = {
   data: OperationsData
@@ -172,7 +172,8 @@ export function InventoryActionPanel({
     )
   }
 
-  if (mode === 'qr-stock-in') {
+  if (mode === 'qr-stock-in' || mode === 'qr-stock-out') {
+    const isOut = mode === 'qr-stock-out'
     return (
       <div className="mx-auto w-full max-w-md">
         <div className="scanner-viewfinder">
@@ -209,7 +210,7 @@ export function InventoryActionPanel({
           value={qrValue}
         />
         <label className="mt-4 block">
-          <span className="form-label">Receive into warehouse</span>
+          <span className="form-label">{isOut ? 'Deduct from warehouse' : 'Receive into warehouse'}</span>
           <select
             className="field"
             onChange={(event) => setWarehouseId(event.target.value)}
@@ -247,9 +248,14 @@ export function InventoryActionPanel({
             disabled={pending || !qrPreview?.data}
             onClick={() =>
               complete(
-                { action: 'qr-stock-in', qrPayload: qrValue, reference, warehouseId },
+                {
+                  action: isOut ? 'qr-stock-out' : 'qr-stock-in',
+                  qrPayload: qrValue,
+                  reference,
+                  warehouseId,
+                },
                 (result) =>
-                  `${result?.quantity} units added to ${result?.sku}. New balance: ${result?.balance}.`,
+                  `${result?.quantity} units ${isOut ? 'removed from' : 'added to'} ${result?.sku}. New balance: ${result?.balance}.`,
               )
             }
             type="button"
@@ -259,7 +265,7 @@ export function InventoryActionPanel({
             ) : (
               <PackagePlus size={16} />
             )}
-            Add scanned stock
+            {isOut ? 'Remove scanned stock' : 'Add scanned stock'}
           </button>
         </div>
       </div>

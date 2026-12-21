@@ -43,11 +43,13 @@ import {
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import type { OperationsData } from '@/backend/operations/data'
+import { niceAxisTicks } from '@/domain/commerce/sales-analytics'
 import { canAccessSection, roleLabels, type StaffRole } from '@/backend/access/staff'
 import { InventoryActionPanel, type InventoryActionMode } from './inventory/InventoryActionPanel'
 import { ProductCatalogPanel } from './products/ProductCatalogPanel'
 import { ProductDetailsPanel } from './products/ProductDetailsPanel'
 import { AdjustStockPanel } from './inventory/AdjustStockPanel'
+import { QrMaker } from './inventory/QrMaker'
 import { SaleEntryPanel } from './sales/SaleEntryPanel'
 import { ReturnItemsPanel } from './sales/ReturnItemsPanel'
 import { CustomerOrdersView, CustomerReturnsView } from './sales/CustomerOrdersView'
@@ -224,6 +226,7 @@ export function OperationsApp({
 }) {
   const router = useRouter()
   const [mobileNav, setMobileNav] = useState(false)
+  const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [drawer, setDrawer] = useState<DrawerState>(null)
   const [notice, setNotice] = useState('')
@@ -299,6 +302,30 @@ export function OperationsApp({
     }
   }
 
+  async function markAllNotificationsRead() {
+    if (notificationLockRef.current) return
+    notificationLockRef.current = true
+    setNotificationPending('all')
+    try {
+      const response = await fetch('/api/app/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'mark-all-notifications-read' }),
+      })
+      if (!response.ok) {
+        const body = (await response.json()) as { error?: string }
+        throw new Error(body.error ?? 'Unable to mark notifications as read.')
+      }
+      router.refresh()
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Unable to mark notifications as read.')
+      window.setTimeout(() => setNotice(''), 4000)
+    } finally {
+      notificationLockRef.current = false
+      setNotificationPending('')
+    }
+  }
+
   async function logout() {
     if (logoutPendingRef.current) return
     logoutPendingRef.current = true
@@ -338,6 +365,10 @@ export function OperationsApp({
     drawer?.type === 'product-details'
       ? data.products.find((product) => product.id === drawer.productId)
       : undefined
+
+  const q = query.trim().toLowerCase()
+  const matches = (...parts: Array<string | number | null | undefined>) =>
+    !q || parts.filter(Boolean).join(' ').toLowerCase().includes(q)
 
   return (
     <div className="operations-shell min-h-screen" data-theme={theme}>
@@ -479,7 +510,19 @@ export function OperationsApp({
                 <section aria-label="Notifications" className="notification-popover">
                   <header>
                     <strong>Notifications</strong>
-                    <span>{unreadNotifications} unread</span>
+                    <div className="flex items-center gap-2">
+                      <span>{unreadNotifications} unread</span>
+                      {unreadNotifications > 0 && (
+                        <button
+                          className="text-action"
+                          disabled={Boolean(notificationPending)}
+                          onClick={() => void markAllNotificationsRead()}
+                          type="button"
+                        >
+                          Mark all as read
+                        </button>
+                      )}
+                    </div>
                   </header>
                   {data.notifications.length ? (
                     <div className="notification-list">
@@ -512,13 +555,51 @@ export function OperationsApp({
                 </section>
               )}
             </div>
-            <button aria-label="Open user menu" className="user-avatar">
-              {user.name
-                .split(' ')
-                .map((part) => part[0])
-                .slice(0, 2)
-                .join('')}
-            </button>
+            <div className="relative">
+              <button
+                aria-expanded={userMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Open user menu"
+                className="user-avatar"
+                onClick={() => setUserMenuOpen((open) => !open)}
+                type="button"
+              >
+                {user.name
+                  .split(' ')
+                  .map((part) => part[0])
+                  .slice(0, 2)
+                  .join('')}
+              </button>
+              {userMenuOpen && (
+                <div className="user-menu" role="menu">
+                  <Link
+                    className="user-menu-item"
+                    href="/admin/settings"
+                    onClick={() => setUserMenuOpen(false)}
+                    role="menuitem"
+                  >
+                    Settings
+                  </Link>
+                  <Link
+                    className="user-menu-item"
+                    href="/login"
+                    onClick={() => setUserMenuOpen(false)}
+                    role="menuitem"
+                  >
+                    Switch user
+                  </Link>
+                  <button
+                    className="user-menu-item"
+                    disabled={logoutPending}
+                    onClick={logout}
+                    role="menuitem"
+                    type="button"
+                  >
+                    {logoutPending ? 'Signing out…' : 'Sign out'}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -565,9 +646,15 @@ export function OperationsApp({
           )}
           {section === 'inventory' && (
             <InventoryView
-              data={data}
+              data={{
+                ...data,
+                variants: data.variants.filter((variant) =>
+                  matches(variant.sku, variant.product, variant.color, variant.size),
+                ),
+              }}
               onAdjustStock={() => setDrawer({ type: 'adjust-stock' })}
               onQrStockIn={() => setDrawer({ type: 'inventory-action', mode: 'qr-stock-in' })}
+              onQrStockOut={() => setDrawer({ type: 'inventory-action', mode: 'qr-stock-out' })}
               role={user.role}
             />
           )}
@@ -579,24 +666,56 @@ export function OperationsApp({
             ))}
           {section === 'warehouses' &&
             (data.locations.length || data.transfers.length ? (
-              <WarehousesPanel data={data} role={user.role} onComplete={showNotice} />
+              <WarehousesPanel
+                data={{
+                  ...data,
+                  locations: data.locations.filter((location) =>
+                    matches(location.name, location.code),
+                  ),
+                  locationInventory: data.locationInventory.filter((item) =>
+                    matches(item.warehouse, item.product, item.sku),
+                  ),
+                  transfers: data.transfers.filter((transfer) =>
+                    matches(transfer.number, transfer.source, transfer.destination),
+                  ),
+                }}
+                onComplete={showNotice}
+                role={user.role}
+              />
             ) : (
               <WarehousesView data={data} />
             ))}
           {section === 'couriers' && (
-            <CourierPanel data={data} role={user.role} onComplete={showNotice} />
+            <CourierPanel
+              data={{
+                ...data,
+                couriers: data.couriers.filter((courier) => matches(courier.name, courier.code)),
+              }}
+              onComplete={showNotice}
+              role={user.role}
+            />
           )}
           {section === 'sales-returns' && (
             <div className="space-y-6">
               <CustomerOrdersView
                 couriers={data.couriers}
-                orders={data.customerOrders}
+                orders={data.customerOrders.filter((order) =>
+                  matches(order.number, order.customerName),
+                )}
                 role={user.role}
                 variants={data.variants}
               />
-              <CustomerReturnsView returns={data.customerReturns} role={user.role} />
+              <CustomerReturnsView
+                returns={data.customerReturns.filter((entry) =>
+                  matches(entry.number, entry.orderNumber, entry.reason),
+                )}
+                role={user.role}
+              />
               <SalesReturnsView
-                data={data}
+                data={{
+                  ...data,
+                  sales: data.sales.filter((sale) => matches(sale.reference, sale.channel)),
+                }}
                 onRecordSale={() => setDrawer({ type: 'sale-entry' })}
                 onReturn={(reference) => setDrawer({ type: 'return', reference })}
               />
@@ -604,7 +723,12 @@ export function OperationsApp({
           )}
           {section === 'suppliers' && (
             <SuppliersView
-              data={data}
+              data={{
+                ...data,
+                suppliers: data.suppliers.filter((supplier) =>
+                  matches(supplier.name, supplier.contact, supplier.phone),
+                ),
+              }}
               onCreate={() => setDrawer({ type: 'supplier-form', mode: 'create' })}
               onCreateProduct={(supplierId) =>
                 setDrawer({ type: 'catalog-form', mode: 'supplier-product', supplierId })
@@ -616,7 +740,12 @@ export function OperationsApp({
           )}
           {section === 'purchase-orders' && (
             <PurchaseOrdersView
-              data={data}
+              data={{
+                ...data,
+                purchaseOrders: data.purchaseOrders.filter((po) =>
+                  matches(po.number, po.supplier, po.status),
+                ),
+              }}
               onNew={() => setDrawer({ type: 'po-draft' })}
               onReceive={(po) => setDrawer({ type: 'receive', po })}
               role={user.role}
@@ -731,9 +860,21 @@ export function OperationsApp({
           subtitle={
             drawer.mode === 'stock-in'
               ? 'Increase a variant through an audited stock event'
-              : 'Permanently remove a product that has no variants'
+              : drawer.mode === 'qr-stock-in'
+                ? 'Scan a box QR to add stock'
+                : drawer.mode === 'qr-stock-out'
+                  ? 'Scan a box QR to remove stock'
+                  : 'Permanently remove a product that has no variants'
           }
-          title={drawer.mode === 'stock-in' ? 'Stock in' : 'Delete product'}
+          title={
+            drawer.mode === 'stock-in'
+              ? 'Stock in'
+              : drawer.mode === 'qr-stock-in'
+                ? 'QR stock in'
+                : drawer.mode === 'qr-stock-out'
+                  ? 'QR stock out'
+                  : 'Delete product'
+          }
         >
           <InventoryActionPanel
             data={data}
@@ -899,6 +1040,11 @@ function Dashboard({
   )
   const recentSales = data.sales.reduce((sum, sale) => sum + sale.itemCount, 0)
   const grossSales = data.sales.reduce((sum, sale) => sum + sale.total, 0)
+  const latestTimeline = data.stockTimeline[data.stockTimeline.length - 1]
+  const hasInboundHistory = data.stockTimeline.some((point) => point.inbound > 0)
+  const hasReservedHistory = data.stockTimeline.some((point) => point.reserved > 0)
+  const inboundShown = hasInboundHistory ? (latestTimeline?.inbound ?? 0) : inboundUnits
+  const reservedShown = hasReservedHistory ? (latestTimeline?.reserved ?? 0) : reservedUnits
   const channelTotals = new Map<string, number>()
   for (const sale of data.sales) {
     channelTotals.set(sale.channel, (channelTotals.get(sale.channel) ?? 0) + sale.total)
@@ -924,10 +1070,9 @@ function Dashboard({
           alert
         />
         <Metric
-          label="Broken size runs"
-          value={brokenRuns}
-          detail={`${lowStock.length} variants low`}
-          alert
+          label="Recorded sales"
+          value={data.sales.length}
+          detail={`${recentSales} units · ${money(grossSales)} gross`}
         />
         <Metric
           label="Open purchase orders"
@@ -945,11 +1090,6 @@ function Dashboard({
           value={data.customerReturns.filter((item) => item.condition === 'damaged').length}
           detail="Held in Returns / Quarantine"
         />
-        <Metric
-          label="Recorded sales"
-          value={data.sales.length}
-          detail={`${recentSales} units · ${money(grossSales)} gross`}
-        />
       </section>
 
       <div className="grid gap-6 xl:grid-cols-[1.42fr_.58fr]">
@@ -961,12 +1101,18 @@ function Dashboard({
           />
           <div className="space-y-4 px-5 pb-5">
             <div className="chart-shell">
-              <StockTimelineChart timeline={data.stockTimeline} />
+              <StockTimelineChart
+                fallback={{
+                  inbound: hasInboundHistory ? null : inboundUnits,
+                  reserved: hasReservedHistory ? null : reservedUnits,
+                }}
+                timeline={data.stockTimeline}
+              />
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
               <ChartLegend color="bg-teal-600" label="On hand" value={totalUnits} />
-              <ChartLegend color="bg-sky-400" label="Inbound" value={inboundUnits} />
-              <ChartLegend color="bg-amber-400" label="Reserved" value={reservedUnits} />
+              <ChartLegend color="bg-sky-400" label="Inbound" value={inboundShown} />
+              <ChartLegend color="bg-amber-400" label="Reserved" value={reservedShown} />
             </div>
             <div className="rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
               The line tracks total units on hand across the last 30 days, reconstructed from the
@@ -1403,15 +1549,19 @@ function InventoryView({
   data,
   onAdjustStock,
   onQrStockIn,
+  onQrStockOut,
   role,
 }: {
   data: OperationsData
   onAdjustStock: () => void
   onQrStockIn: () => void
+  onQrStockOut: () => void
   role: string
 }) {
   const [view, setView] = useState<'By variant' | 'By product'>('By variant')
+  const [qrMakerOpen, setQrMakerOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const [stockFilter, setStockFilter] = useState('all')
   const needle = search.trim().toLowerCase()
 
   const variants = data.variants.map((variant) => ({
@@ -1428,11 +1578,18 @@ function InventoryView({
   }))
 
   // The search filters both views: by SKU/product/size/color, or by product name.
+  const stockFiltered = variants.filter((item) => {
+    if (stockFilter === 'out') return item.onHand <= 0
+    if (stockFilter === 'low') return item.onHand > 0 && item.available <= item.reorderPoint
+    if (stockFilter === 'over') return item.onHand > item.reorderPoint * 3
+    if (stockFilter === 'in') return item.onHand > 0
+    return true
+  })
   const filteredVariants = needle
-    ? variants.filter((item) =>
+    ? stockFiltered.filter((item) =>
         `${item.sku} ${item.product} ${item.color} ${item.size}`.toLowerCase().includes(needle),
       )
-    : variants
+    : stockFiltered
 
   // Group the same filtered variants into product rows for "By product".
   const productRows = [...new Set(filteredVariants.map((item) => item.product))].map((product) => {
@@ -1469,10 +1626,32 @@ function InventoryView({
               onChange={(event) => setSearch(event.target.value)}
             />
           </label>
+          <select
+            aria-label="Filter by stock state"
+            className="field max-w-40"
+            onChange={(event) => setStockFilter(event.target.value)}
+            value={stockFilter}
+          >
+            <option value="all">All stock</option>
+            <option value="in">In stock</option>
+            <option value="low">Low stock</option>
+            <option value="out">Out of stock</option>
+            <option value="over">Overstock</option>
+          </select>
           <div className="flex gap-2">
             {['administrator', 'inventory', 'manager', 'production'].includes(role) && (
               <button className="primary-button" onClick={onQrStockIn} type="button">
                 <QrCode size={15} /> Scan box QR
+              </button>
+            )}
+            {['administrator', 'inventory', 'manager', 'production'].includes(role) && (
+              <button className="secondary-button" onClick={onQrStockOut} type="button">
+                <QrCode size={15} /> QR stock out
+              </button>
+            )}
+            {['administrator', 'inventory', 'manager', 'production'].includes(role) && (
+              <button className="secondary-button" onClick={() => setQrMakerOpen(true)} type="button">
+                <QrCode size={15} /> QR maker
               </button>
             )}
             {['administrator', 'inventory', 'manager'].includes(role) && (
@@ -1482,6 +1661,11 @@ function InventoryView({
             )}
           </div>
         </Toolbar>
+        {qrMakerOpen && (
+          <FormModal onClose={() => setQrMakerOpen(false)} title="QR maker">
+            <QrMaker data={data} />
+          </FormModal>
+        )}
         {view === 'By variant' ? (
           <Table
             columns={[
@@ -3485,9 +3669,33 @@ function ChartLegend({ color, label, value }: { color: string; label: string; va
 }
 
 /** Line graph of total units on hand for the last 30 days (from the ledger). */
-function StockTimelineChart({ timeline }: { timeline: Array<{ date: string; onHand: number }> }) {
+type StockPoint = { date: string; onHand: number; inbound: number; reserved: number }
+
+const stockSeries = [
+  { key: 'onHand' as const, label: 'On hand', color: 'var(--ops-accent)' },
+  { key: 'inbound' as const, label: 'Inbound', color: '#38bdf8' },
+  { key: 'reserved' as const, label: 'Reserved', color: '#f59e0b' },
+]
+
+function StockTimelineChart({
+  timeline,
+  fallback,
+}: {
+  timeline: StockPoint[]
+  fallback?: { inbound?: number | null; reserved?: number | null }
+}) {
+  const [series, setSeries] = useState<'all' | 'onHand' | 'inbound' | 'reserved'>('all')
+  const [days, setDays] = useState(30)
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+
   if (timeline.length < 2) {
     return <p className="sales-chart-empty">Not enough ledger history to show a trend.</p>
+  }
+  const view = timeline.slice(-days)
+  const valueFor = (key: 'onHand' | 'inbound' | 'reserved', point: StockPoint) => {
+    if (key === 'inbound' && fallback?.inbound != null) return fallback.inbound
+    if (key === 'reserved' && fallback?.reserved != null) return fallback.reserved
+    return point[key]
   }
   const width = 680
   const height = 250
@@ -3497,18 +3705,57 @@ function StockTimelineChart({ timeline }: { timeline: Array<{ date: string; onHa
   const bottom = 34
   const plotWidth = width - left - right
   const plotHeight = height - top - bottom
-  const values = timeline.map((point) => point.onHand)
-  const min = Math.min(0, ...values)
-  const max = Math.max(1, ...values)
-  const span = max - min
-  const points = timeline.map((point, index) => {
-    const x = left + (index / (timeline.length - 1)) * plotWidth
-    const y = top + plotHeight - ((point.onHand - min) / span) * plotHeight
-    return { ...point, x, y }
-  })
-  const labelIndices = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])]
+  const visible = series === 'all' ? stockSeries : stockSeries.filter((entry) => entry.key === series)
+  const allValues = visible.flatMap((entry) => view.map((point) => valueFor(entry.key, point)))
+  const ticks = niceAxisTicks(0, Math.max(1, ...allValues), 4)
+  const axisMax = ticks[ticks.length - 1] || 1
+  const xFor = (index: number) => left + (index / (view.length - 1)) * plotWidth
+  const yFor = (value: number) => top + plotHeight - (value / axisMax) * plotHeight
+  const labelIndices = [...new Set([0, Math.floor((view.length - 1) / 2), view.length - 1])]
+  const hovered = hoverIndex != null ? view[hoverIndex] : null
+  const hoverX = hoverIndex != null ? xFor(hoverIndex) : 0
+  const tooltipLines = hovered
+    ? [
+        hovered.date,
+        ...visible.map((entry) => `${entry.label}: ${valueFor(entry.key, hovered)}`),
+      ]
+    : []
+  const tooltipWidth = 190
+  const tooltipHeight = 20 * tooltipLines.length + 14
+  const tooltipX = Math.min(Math.max(hoverX + 8, left), width - right - tooltipWidth)
+  const handleMove = (event: React.PointerEvent<SVGRectElement>) => {
+    const svg = event.currentTarget.ownerSVGElement
+    if (!svg) return
+    const rect = svg.getBoundingClientRect()
+    const viewX = ((event.clientX - rect.left) / rect.width) * width
+    const index = Math.round(((viewX - left) / plotWidth) * (view.length - 1))
+    setHoverIndex(Math.min(view.length - 1, Math.max(0, index)))
+  }
+
   return (
     <>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {[{ key: 'all' as const, label: 'All' }, ...stockSeries].map((entry) => (
+          <button
+            aria-pressed={series === entry.key}
+            className={series === entry.key ? 'primary-button' : 'secondary-button'}
+            key={entry.key}
+            onClick={() => setSeries(entry.key)}
+            type="button"
+          >
+            {entry.label}
+          </button>
+        ))}
+        <select
+          aria-label="Date range"
+          className="field max-w-28"
+          onChange={(event) => setDays(Number(event.target.value))}
+          value={days}
+        >
+          <option value={7}>Last 7 days</option>
+          <option value={30}>Last 30 days</option>
+        </select>
+      </div>
       <svg
         aria-describedby="stock-trend-description"
         aria-labelledby="stock-trend-title"
@@ -3516,45 +3763,100 @@ function StockTimelineChart({ timeline }: { timeline: Array<{ date: string; onHa
         role="img"
         viewBox={`0 0 ${width} ${height}`}
       >
-        <title id="stock-trend-title">Units on hand over the last 30 days</title>
+        <title id="stock-trend-title">Inventory health over time</title>
         <desc id="stock-trend-description">
-          Daily total units reconstructed from inventory transactions, from {timeline[0].date}{' '}
-          through {timeline[timeline.length - 1].date}.
+          On hand, inbound, and reserved units per day from {view[0].date} through{' '}
+          {view[view.length - 1].date}.
         </desc>
-        {[0, 0.5, 1].map((fraction) => {
-          const y = top + plotHeight * fraction
-          const value = Math.round(max * (1 - fraction))
+        {ticks.map((tick) => {
+          const y = yFor(tick)
           return (
-            <g key={fraction}>
+            <g key={tick}>
               <line className="sales-chart-gridline" x1={left} x2={width - right} y1={y} y2={y} />
               <text className="sales-chart-axis-label" textAnchor="end" x={left - 8} y={y + 4}>
-                {value}
+                {tick}
               </text>
             </g>
           )
         })}
-        <polyline
-          className="stock-chart-line"
-          points={points.map((point) => `${point.x},${point.y}`).join(' ')}
+        {visible.map((entry) => (
+          <polyline
+            fill="none"
+            key={entry.key}
+            points={view
+              .map((point, index) => `${xFor(index)},${yFor(valueFor(entry.key, point))}`)
+              .join(' ')}
+            stroke={entry.color}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth={2.5}
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+        {labelIndices.map((index) => (
+          <text
+            className="sales-chart-axis-label"
+            key={view[index].date}
+            textAnchor={index === 0 ? 'start' : index === view.length - 1 ? 'end' : 'middle'}
+            x={xFor(index)}
+            y={height - 10}
+          >
+            {new Intl.DateTimeFormat('en-PH', {
+              month: 'short',
+              day: 'numeric',
+              timeZone: 'UTC',
+            }).format(new Date(`${view[index].date}T00:00:00Z`))}
+          </text>
+        ))}
+        <rect
+          fill="transparent"
+          height={plotHeight}
+          onPointerLeave={() => setHoverIndex(null)}
+          onPointerMove={handleMove}
+          width={plotWidth}
+          x={left}
+          y={top}
         />
-        {labelIndices.map((index) => {
-          const point = points[index]
-          return (
-            <text
-              className="sales-chart-axis-label"
-              key={point.date}
-              textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}
-              x={point.x}
-              y={height - 10}
-            >
-              {new Intl.DateTimeFormat('en-PH', {
-                month: 'short',
-                day: 'numeric',
-                timeZone: 'UTC',
-              }).format(new Date(`${point.date}T00:00:00Z`))}
-            </text>
-          )
-        })}
+        {hovered && (
+          <g pointerEvents="none">
+            <line
+              stroke="currentColor"
+              strokeOpacity={0.25}
+              x1={hoverX}
+              x2={hoverX}
+              y1={top}
+              y2={top + plotHeight}
+            />
+            {visible.map((entry) => (
+              <circle
+                cx={hoverX}
+                cy={yFor(valueFor(entry.key, hovered))}
+                fill={entry.color}
+                key={entry.key}
+                r={3.5}
+              />
+            ))}
+            <rect
+              fill="rgba(15,23,42,0.94)"
+              height={tooltipHeight}
+              rx={6}
+              width={tooltipWidth}
+              x={tooltipX}
+              y={top}
+            />
+            {tooltipLines.map((line, lineIndex) => (
+              <text
+                fill="#fff"
+                fontSize={13}
+                key={lineIndex}
+                x={tooltipX + 10}
+                y={top + 20 + lineIndex * 20}
+              >
+                {line}
+              </text>
+            ))}
+          </g>
+        )}
       </svg>
       <details className="chart-data-details">
         <summary>View daily inventory values as a table</summary>
@@ -3563,14 +3865,18 @@ function StockTimelineChart({ timeline }: { timeline: Array<{ date: string; onHa
             <thead>
               <tr>
                 <th scope="col">Date</th>
-                <th scope="col">Units on hand</th>
+                <th scope="col">On hand</th>
+                <th scope="col">Inbound</th>
+                <th scope="col">Reserved</th>
               </tr>
             </thead>
             <tbody>
-              {timeline.map((point) => (
+              {view.map((point) => (
                 <tr key={point.date}>
                   <th scope="row">{formatDate(point.date)}</th>
                   <td>{point.onHand}</td>
+                  <td>{point.inbound}</td>
+                  <td>{point.reserved}</td>
                 </tr>
               ))}
             </tbody>

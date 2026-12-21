@@ -46,6 +46,7 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
     provider: string
     displayName: string
     externalAccountId: string
+    scopes: string
   } | null>(null)
   const [eventView, setEventView] = useState<OperationsData['webhookEvents'][number] | null>(null)
   const [testResult, setTestResult] = useState('')
@@ -80,6 +81,7 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
             connectionId: connectionForm.id,
             displayName: connectionForm.displayName,
             externalAccountId: connectionForm.externalAccountId,
+            scopes: connectionForm.scopes.split(',').map((scope) => scope.trim()).filter(Boolean),
           },
           'Connection updated.',
         )
@@ -90,6 +92,7 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
             provider: connectionForm.provider,
             displayName: connectionForm.displayName,
             externalAccountId: connectionForm.externalAccountId,
+            scopes: connectionForm.scopes.split(',').map((scope) => scope.trim()).filter(Boolean),
           },
           'Connection added.',
         )
@@ -148,6 +151,7 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
                   provider: 'tiktok-shop',
                   displayName: '',
                   externalAccountId: '',
+                  scopes: '',
                 })
               }
               type="button"
@@ -225,6 +229,7 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
                               provider: integration.provider,
                               displayName: integration.name,
                               externalAccountId: '',
+                              scopes: '',
                             })
                           }
                           type="button"
@@ -472,6 +477,22 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
               after signature verification.
             </p>
           </div>
+          {canConnect && (
+            <button
+              className="secondary-button"
+              disabled={pending !== ''}
+              onClick={() =>
+                void act(
+                  'simulate-webhook',
+                  { action: 'simulate-webhook-event' },
+                  'Sample webhook event added.',
+                )
+              }
+              type="button"
+            >
+              <Plus size={15} /> Simulate event
+            </button>
+          )}
         </div>
         <div className="table-wrap">
           <table>
@@ -584,6 +605,22 @@ export function IntegrationsPanel({ data, role, onComplete }: Props) {
                 value={connectionForm.externalAccountId}
               />
             </label>
+            <label>
+              <span className="form-label">Scopes (comma separated, optional)</span>
+              <input
+                className="field"
+                onChange={(event) =>
+                  setConnectionForm({ ...connectionForm, scopes: event.target.value })
+                }
+                placeholder="orders.read, products.read"
+                value={connectionForm.scopes}
+              />
+            </label>
+            <p className="text-xs leading-5 text-slate-500">
+              API keys and secrets are configured server-side through environment variables - never
+              stored in the database. Ask an administrator to set the provider&apos;s key in the
+              deployment environment, then connect here.
+            </p>
             <div className="flex justify-end gap-2">
               <button
                 className="secondary-button"
