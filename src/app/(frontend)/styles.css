@@ -4530,7 +4530,7 @@ td span {
 
 .sales-performance-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   gap: 1rem;
 }
 
@@ -4665,7 +4665,7 @@ td span {
 
 .chart-data-scroll {
   max-height: 16rem;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
   margin-top: 0.5rem;
   border: 1px solid var(--ops-border);
@@ -4673,24 +4673,36 @@ td span {
 }
 
 .chart-data-table {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   border-collapse: collapse;
   color: var(--ops-text);
   font-size: 0.68rem;
   text-align: left;
-  table-layout: fixed;
+  table-layout: auto;
 }
 
 .chart-data-table th,
 .chart-data-table td {
   border-bottom: 1px solid var(--ops-border);
-  padding: 0.45rem 0.6rem;
-  overflow-wrap: anywhere;
+  padding: 0.45rem 90px ;
+  overflow-wrap: normal;
+}
+
+.chart-data-table th:first-child {
+  width: 0.50%;
+  white-space: nowrap;
 }
 
 .chart-data-table td {
-  text-align: right;
+  text-align: left;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.chart-data-table.chart-data-center td,
+.chart-data-table.chart-data-center th:not(:first-child) {
+  text-align: center;
 }
 
 .operations-shell[data-theme='dark'] .sales-chart-gridline {

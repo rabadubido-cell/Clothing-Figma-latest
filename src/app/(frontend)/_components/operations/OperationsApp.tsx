@@ -3861,7 +3861,7 @@ function StockTimelineChart({
       <details className="chart-data-details">
         <summary>View daily inventory values as a table</summary>
         <div className="chart-data-scroll">
-          <table className="chart-data-table">
+          <table className="chart-data-table chart-data-center">
             <thead>
               <tr>
                 <th scope="col">Date</th>
