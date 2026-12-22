@@ -29,10 +29,12 @@ const poolMax = Number(process.env.DATABASE_POOL_MAX)
 const client =
   globalThis.__operationsSql ??
   postgres(cleanedUrl, {
-    // The Supabase session pooler reuses server processes; prepared statement
-    // caching across pooled connections can fail, so keep statements unprepared.
+    // The Supabase session pooler caps total clients (~15), so keep the pool
+    // small and recycle idle connections to avoid EMAXCONNSESSION.
     prepare: false,
-    max: Number.isInteger(poolMax) && poolMax > 0 ? poolMax : 10,
+    max: Number.isInteger(poolMax) && poolMax > 0 ? poolMax : 5,
+    idle_timeout: 20,
+    max_lifetime: 60 * 30,
   })
 
 globalThis.__operationsSql = client
